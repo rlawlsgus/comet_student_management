@@ -881,18 +881,28 @@ const StudentList: React.FC = () => {
               <Typography variant="h6" gutterBottom>실패 목록</Typography>
               <Box sx={{ maxHeight: 200, overflow: 'auto' }}>
                 {sendResult.failed.map((item, idx) => (
-                  <Box key={idx} sx={{ p: 1, borderBottom: '1px solid #eee', display: 'flex', justifyContent: 'space-between' }}>
-                    <Typography>{item.student.name}</Typography>
-                    <Typography variant="body2" color="text.secondary">{item.student.parent_phone}</Typography>
+                  <Box key={idx} sx={{ p: 1, borderBottom: '1px solid #eee', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Box>
+                      <Typography>{item.student.name}</Typography>
+                      <Typography variant="body2" color="text.secondary">{item.student.parent_phone}</Typography>
+                    </Box>
+                    {item.error_code === 'K120' && (
+                      <Chip label="알림톡 차단됨" size="small" color="error" variant="outlined" />
+                    )}
                   </Box>
                 ))}
               </Box>
+              {sendResult.failed.some(item => item.error_code === 'K120') && (
+                <Typography variant="body2" color="error" sx={{ mt: 2, fontWeight: 'bold', textAlign: 'center' }}>
+                  ※ 알림차단에 해당하는 학생의 경우 실장 선생님께 알려주세요.
+                </Typography>
+              )}
             </>
           )}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenResultDialog(false)} disabled={loading}>닫기</Button>
-          {sendResult.failed.length > 0 && (
+          {sendResult.failed.some(item => item.error_code !== 'K120') && (
             <Button onClick={handleRetryFailed} color="primary" variant="contained" disabled={loading} startIcon={loading ? <CircularProgress size={20} /> : <SendIcon />}>
               {loading ? '재전송 중...' : '실패 건 재전송'}
             </Button>

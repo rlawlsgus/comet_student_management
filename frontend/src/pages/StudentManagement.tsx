@@ -396,7 +396,13 @@ const StudentManagement: React.FC = () => {
         message += `${studentName} 학생의 알림톡 ${count}건 전송에 성공했습니다. `;
       }
       if (failedSends.length > 0) {
-        message += `${failedSends.length}건의 전송에 실패했습니다.`;
+        const errorMessages = failedSends.map(f => (f as PromiseRejectedResult).reason.message);
+        if (failedSends.length === 1) {
+          message += `전송 실패: ${errorMessages[0]}`;
+        } else {
+          const uniqueErrors = Array.from(new Set(errorMessages));
+          message += `${failedSends.length}건의 전송에 실패했습니다. (${uniqueErrors.join(', ')})`;
+        }
       }
   
       setSnackbar({

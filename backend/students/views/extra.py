@@ -194,26 +194,38 @@ class AlimtalkService:
     def send(self, notification_data, retry=True):
         payload = self._build_payload(notification_data)
         if not payload:
-            return False
+            return False, "INVALID_PAYLOAD"
 
         try:
             res = requests.post(self.api_url, headers=self.headers, json=[payload])
             res.raise_for_status()
 
             result = res.json()
+
             if (
                 result
                 and isinstance(result, list)
                 and result[0].get("code") == "success"
             ):
-                return True
+                return True, None
+
+            # 에러 코드 파싱
+            error_code = None
+            if result and isinstance(result, list):
+                msg = result[0].get("message", "")
+                error_code = msg.split(":")[0] if ":" in msg else msg
+
+            # K120(사용자 차단)인 경우 재시도 없이 즉시 종료
+            if error_code == "K120":
+                return False, "K120"
 
             if retry:
                 return self.send(notification_data, retry=False)
-        except:
+            return False, error_code
+        except Exception as e:
             if retry:
                 return self.send(notification_data, retry=False)
-        return False
+            return False, "CONNECTION_ERROR"
 
     def send_bulk(self, bulk_data):
         valid_items = []
@@ -224,52 +236,66 @@ class AlimtalkService:
 
         success_count = 0
         failed_items = []
-        temp_failed_indices = []
+        temp_failed_details = []
 
         # 1차 전송 (100건 단위)
         for i in range(0, len(valid_items), 100):
             chunk = valid_items[i : i + 100]
-            success_count += self._post_chunk(chunk, temp_failed_indices)
+            success_count += self._post_chunk(chunk, temp_failed_details)
 
-        # 실패 건 재시도
-        if temp_failed_indices:
-            retry_items = [
-                {
-                    "idx": idx,
-                    "payload": self._build_payload(bulk_data[idx]),
-                    "data": bulk_data[idx],
-                }
-                for idx in temp_failed_indices
-            ]
+        # K120(차단) 항목은 재시도 대상에서 제외하고 즉시 실패 처리
+        retry_items = []
+        for d in temp_failed_details:
+            if d["code"] == "K120":
+                item_data = bulk_data[d["idx"]].copy()
+                item_data["error_code"] = "K120"
+                failed_items.append(item_data)
+            else:
+                retry_items.append(
+                    {
+                        "idx": d["idx"],
+                        "payload": self._build_payload(bulk_data[d["idx"]]),
+                        "data": bulk_data[d["idx"]],
+                    }
+                )
 
-            final_failed_indices = []
+        # K120이 아닌 실패 건 재시도
+        if retry_items:
+            final_failed_details = []
             for i in range(0, len(retry_items), 100):
                 success_count += self._post_chunk(
-                    retry_items[i : i + 100], final_failed_indices
+                    retry_items[i : i + 100], final_failed_details
                 )
 
             # 최종 실패 항목 정리
-            for idx in final_failed_indices:
-                failed_items.append(bulk_data[idx])
+            for d in final_failed_details:
+                item_data = bulk_data[d["idx"]].copy()
+                item_data["error_code"] = d["code"]
+                failed_items.append(item_data)
 
         return success_count, failed_items
 
-    def _post_chunk(self, chunk, failed_log):
+    def _post_chunk(self, chunk, failed_details):
         payload_chunk = [c["payload"] for c in chunk]
 
         try:
             res = requests.post(self.api_url, headers=self.headers, json=payload_chunk)
             res.raise_for_status()
 
+            result = res.json()
+
             chunk_success = 0
-            for r, c in zip(res.json(), chunk):
+            for r, c in zip(result, chunk):
                 if r.get("code") == "success":
                     chunk_success += 1
                 else:
-                    failed_log.append(c["idx"])
+                    msg = r.get("message", "")
+                    code = msg.split(":")[0] if ":" in msg else msg
+                    failed_details.append({"idx": c["idx"], "code": code})
             return chunk_success
-        except:
-            failed_log.extend([c["idx"] for c in chunk])
+        except Exception as e:
+            for c in chunk:
+                failed_details.append({"idx": c["idx"], "code": "CONNECTION_ERROR"})
             return 0
 
     def _build_payload(self, data):
@@ -377,9 +403,18 @@ class KakaoNotificationView(APIView):
                 return Response({"detail": "권한이 없습니다."}, status=403)
 
         data = self._prepare_notification_data(student, attendance)
-        if self.alimtalk.send(data):
+        success, error_code = self.alimtalk.send(data)
+        if success:
             return Response({"message": f"{student.name} 학생 전송 성공", "data": data})
-        return Response({"detail": "발송 실패"}, status=500)
+
+        detail = "발송 실패"
+        if error_code == "K120":
+            detail = "사용자가 알림톡을 차단했습니다."
+
+        return Response(
+            {"detail": detail, "error_code": error_code, "data": data},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     def _handle_bulk(self, request):
         student_ids = request.data.get("student_ids", [])
@@ -421,9 +456,17 @@ class KakaoNotificationView(APIView):
             return Response(bulk_data)
 
         success_count, failed_items = self.alimtalk.send_bulk(bulk_data)
+        message = f"{success_count}명 전송 성공"
+
+        blocked_count = sum(
+            1 for item in failed_items if item.get("error_code") == "K120"
+        )
+        if blocked_count > 0:
+            message += f" (차단된 사용자 {blocked_count}명 제외)"
+
         return Response(
             {
-                "message": f"{success_count}명 전송 성공",
+                "message": message,
                 "total": len(bulk_data),
                 "success": success_count,
                 "failed_items": failed_items,
