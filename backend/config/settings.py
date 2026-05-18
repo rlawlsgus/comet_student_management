@@ -196,7 +196,10 @@ REST_FRAMEWORK = {
 }
 
 # BizM Alimtalk Settings
-BIZM_API_URL = os.getenv("BIZM_API_URL", "https://alimtalk-api.bizmsg.kr/v2/sender/send")
+BIZM_API_URL = os.getenv(
+    "BIZM_API_URL", "https://alimtalk-api.bizmsg.kr/v2/sender/send"
+)
 BIZM_USER_ID = os.getenv("BIZM_USER_ID", "")
 BIZM_PROFILE_KEY = os.getenv("BIZM_PROFILE_KEY", "")
-BIZM_TEMPLATE_ID = os.getenv("BIZM_TEMPLATE_ID", "")
+BIZM_REPORT_TEMPLATE_ID = os.getenv("BIZM_REPORT_TEMPLATE_ID", "")
+BIZM_CLINIC_TEMPLATE_ID = os.getenv("BIZM_CLINIC_TEMPLATE_ID", "")

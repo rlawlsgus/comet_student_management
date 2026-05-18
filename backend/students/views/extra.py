@@ -142,7 +142,18 @@ class DashboardView(APIView):
         for att in attendances:
             d_str = att.date.strftime("%Y-%m-%d")
             if d_str not in stats_by_date:
-                stats_by_date[d_str] = {"present": 0, "late": 0, "absent": 0}
+                stats_by_date[d_str] = {
+                    "present": 0,
+                    "late": 0,
+                    "absent": 0,
+                    "is_session_day": False,
+                }
+
+            if att.class_type in [
+                Attendance.ClassType.REGULAR,
+                Attendance.ClassType.ADDITIONAL,
+            ]:
+                stats_by_date[d_str]["is_session_day"] = True
 
             if att.is_late:
                 stats_by_date[d_str]["late"] += 1
@@ -151,7 +162,13 @@ class DashboardView(APIView):
 
         result = []
         for d_str, counts in sorted(stats_by_date.items()):
-            counts["absent"] = total_students - (counts["present"] + counts["late"])
+            if counts["is_session_day"]:
+                counts["absent"] = total_students - (counts["present"] + counts["late"])
+            else:
+                counts["absent"] = 0
+            
+            # Remove the temporary flag before returning
+            del counts["is_session_day"]
             result.append({"date": d_str, **counts})
         return result
 
@@ -188,7 +205,7 @@ class AlimtalkService:
         self.api_url = settings.BIZM_API_URL
         self.user_id = settings.BIZM_USER_ID
         self.profile_key = settings.BIZM_PROFILE_KEY
-        self.template_id = settings.BIZM_TEMPLATE_ID
+        self.template_id = settings.BIZM_REPORT_TEMPLATE_ID
         self.headers = {"Content-type": "application/json", "userid": self.user_id}
 
     def send(self, notification_data, retry=True):
@@ -329,16 +346,22 @@ class AlimtalkService:
 
         exam_lines = []
         for e in data["exams"]:
-            if e["score"] is not None:
+            line = ""
+            if e.get("is_unsubmitted"):
+                line = f"- {e['name']}: 미제출"
+            elif e["score"] is not None:
                 avg = round(e["class_average"], 1) if e.get("class_average") else "-"
                 high = e["class_max_score"] if e.get("class_max_score") else "-"
-                exam_lines.append(
-                    f"- {e['name']}: {e['score']}점 / {e['max_score']}점\n  (반 평균: {avg}점 / 최고: {high}점)"
-                )
+                line = f"- {e['name']}: {e['score']}점 / {e['max_score']}점\n  (반 평균: {avg}점 / 최고: {high}점)"
             elif e["grade"]:
-                exam_lines.append(f"- {e['name']}: {e['grade']} 등급")
+                line = f"- {e['name']}: {e['grade']} 등급"
             else:
-                exam_lines.append(f"- {e['name']}: 평가 완료")
+                line = f"- {e['name']}: 평가 완료"
+            
+            if e.get("comment"):
+                line += f"\n  (코멘트: {e['comment']})"
+            
+            exam_lines.append(line)
 
         exam_details = (
             "\n".join(exam_lines) if exam_lines else "진행된 테스트가 없습니다."
@@ -497,6 +520,8 @@ class KakaoNotificationView(APIView):
                     "score": e.score,
                     "max_score": e.max_score,
                     "grade": e.grade,
+                    "comment": e.comment,
+                    "is_unsubmitted": e.is_unsubmitted,
                     "class_average": s.get("avg", 0),
                     "class_max_score": s.get("high", 0),
                 }

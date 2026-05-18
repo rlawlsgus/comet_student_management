@@ -476,6 +476,8 @@ class ExamSerializer(serializers.ModelSerializer):
             "score",
             "max_score",
             "grade",
+            "comment",
+            "is_unsubmitted",
             "class_info",
             "created_at",
             "updated_at",

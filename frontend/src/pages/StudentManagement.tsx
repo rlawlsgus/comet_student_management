@@ -22,9 +22,11 @@ import {
   MenuItem,
   Alert,
   Checkbox,
+  FormControlLabel,
   Snackbar,
   Divider,
   Slider,
+  Chip,
 } from '@mui/material';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
@@ -66,6 +68,8 @@ interface Exam {
   score?: number;
   max_score?: number;
   grade?: string;
+  comment?: string;
+  is_unsubmitted?: boolean;
   exam_date: string;
   attendance: number;
   class_info?: number;
@@ -116,6 +120,8 @@ const StudentManagement: React.FC = () => {
     score: 0,
     max_score: 100,
     grade: 'A',
+    comment: '',
+    is_unsubmitted: false,
     attendance: null as number | null,
   });
 
@@ -230,7 +236,7 @@ const StudentManagement: React.FC = () => {
   const handleExamSubmit = async () => {
     if (!student) return;
 
-    const { category, name, max_score, grade, attendance } = newExam;
+    const { category, name, max_score, grade, comment, is_unsubmitted, attendance } = newExam;
     const score = (category === 'REVIEW' || category === 'SCHOOL' || category === 'MOCK') 
       ? calculateScore(scoreInput, category === 'MOCK' ? 50 : max_score)
       : 0;
@@ -240,22 +246,32 @@ const StudentManagement: React.FC = () => {
       return;
     }
 
-    let examData: any = { name, category, attendance };
+    let examData: any = { name, category, attendance, is_unsubmitted };
 
-    if (category === 'REVIEW' || category === 'SCHOOL') {
-      if (score < 0 || score > max_score) {
-        setError(`점수는 0에서 ${max_score} 사이여야 합니다.`);
-        return;
+    if (is_unsubmitted) {
+      if (category === 'REVIEW' || category === 'SCHOOL') {
+        examData = { ...examData, score: 0, max_score };
+      } else if (category === 'ESSAY' || category === 'ORAL') {
+        examData = { ...examData, grade: 'F' };
+      } else if (category === 'MOCK') {
+        examData = { ...examData, score: 0, max_score: 50 };
       }
-      examData = { ...examData, score, max_score };
-    } else if (category === 'ESSAY' || category === 'ORAL') {
-      examData = { ...examData, grade };
-    } else if (category === 'MOCK') {
-      if (score < 0 || score > 50) {
-        setError('점수는 0에서 50 사이여야 합니다.');
-        return;
+    } else {
+      if (category === 'REVIEW' || category === 'SCHOOL') {
+        if (score < 0 || score > max_score) {
+          setError(`점수는 0에서 ${max_score} 사이여야 합니다.`);
+          return;
+        }
+        examData = { ...examData, score, max_score };
+      } else if (category === 'ESSAY' || category === 'ORAL') {
+        examData = { ...examData, grade, comment };
+      } else if (category === 'MOCK') {
+        if (score < 0 || score > 50) {
+          setError('점수는 0에서 50 사이여야 합니다.');
+          return;
+        }
+        examData = { ...examData, score, max_score: 50 };
       }
-      examData = { ...examData, score, max_score: 50 };
     }
 
     try {
@@ -272,6 +288,8 @@ const StudentManagement: React.FC = () => {
         score: 0,
         max_score: 100,
         grade: 'A',
+        comment: '',
+        is_unsubmitted: false,
         attendance: null,
       });
       setScoreInput('0');
@@ -594,6 +612,8 @@ const StudentManagement: React.FC = () => {
                         score: 0,
                         max_score: 100,
                         grade: 'A',
+                        comment: '',
+                        is_unsubmitted: false,
                         attendance: attendances.length > 0 ? attendances[0].id : null
                     });
                     setOpenExamDialog(true);
@@ -631,8 +651,25 @@ const StudentManagement: React.FC = () => {
                       </TableCell>
                       <TableCell>{exam.name}</TableCell>
                       <TableCell>{exam.category_display}</TableCell>
-                      <TableCell>
-                        {exam.grade ? exam.grade : `${exam.score}/${exam.max_score}`}
+                      <TableCell sx={{ maxWidth: 250 }}>
+                        {exam.is_unsubmitted 
+                          ? <Chip label="미제출" size="small" color="error" variant="outlined" />
+                          : (exam.grade ? exam.grade : `${exam.score}/${exam.max_score}`)}
+                        {exam.comment && !exam.is_unsubmitted && (
+                          <Typography 
+                            variant="caption" 
+                            display="block" 
+                            color="text.secondary"
+                            sx={{ 
+                              whiteSpace: 'normal', 
+                              wordBreak: 'break-word',
+                              mt: 0.5,
+                              lineHeight: 1.2
+                            }}
+                          >
+                            {exam.comment}
+                          </Typography>
+                        )}
                       </TableCell>
                       <TableCell>{exam.exam_date}</TableCell>
                     </TableRow>
@@ -774,6 +811,19 @@ const StudentManagement: React.FC = () => {
             sx={{ mb: 2 }}
           />
 
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={newExam.is_unsubmitted}
+                onChange={(e) => setNewExam({ ...newExam, is_unsubmitted: e.target.checked })}
+                color="error"
+                size="small"
+              />
+            }
+            label={<Typography variant="body2">미제출 체크</Typography>}
+            sx={{ mb: 1 }}
+          />
+
           {(newExam.category === 'REVIEW' || newExam.category === 'SCHOOL') && (
             <>
               <TextField
@@ -790,20 +840,22 @@ const StudentManagement: React.FC = () => {
                 inputProps={{ min: 1, step: 'any' }}
                 sx={{ mb: 2 }}
               />
-              <TextField
-                fullWidth
-                label="점수"
-                value={scoreInput}
-                onChange={(e) => setScoreInput(e.target.value)}
-                onBlur={() => setScoreInput(calculateScore(scoreInput, newExam.max_score).toString())}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    setScoreInput(calculateScore(scoreInput, newExam.max_score).toString());
-                  }
-                }}
-                sx={{ mb: 1 }}
-                helperText="수식 입력 가능 (예: 80+5, 100-10, -5). 음수 입력 시 만점에서 차감됩니다."
-              />
+              {!newExam.is_unsubmitted && (
+                <TextField
+                  fullWidth
+                  label="점수"
+                  value={scoreInput}
+                  onChange={(e) => setScoreInput(e.target.value)}
+                  onBlur={() => setScoreInput(calculateScore(scoreInput, newExam.max_score).toString())}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      setScoreInput(calculateScore(scoreInput, newExam.max_score).toString());
+                    }
+                  }}
+                  sx={{ mb: 1 }}
+                  helperText="수식 입력 가능 (예: 80+5, 100-10, -5). 음수 입력 시 만점에서 차감됩니다."
+                />
+              )}
             </>
           )}
 
@@ -817,45 +869,59 @@ const StudentManagement: React.FC = () => {
                 disabled
                 sx={{ mb: 2 }}
               />
-              <TextField
-                fullWidth
-                label="점수"
-                value={scoreInput}
-                onChange={(e) => setScoreInput(e.target.value)}
-                onBlur={() => setScoreInput(calculateScore(scoreInput, 50).toString())}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    setScoreInput(calculateScore(scoreInput, 50).toString());
-                  }
-                }}
-                sx={{ mb: 1 }}
-                helperText="수식 입력 가능 (예: 40+5, 50-10, -5). 음수 입력 시 만점에서 차감됩니다."
-              />
+              {!newExam.is_unsubmitted && (
+                <TextField
+                  fullWidth
+                  label="점수"
+                  value={scoreInput}
+                  onChange={(e) => setScoreInput(e.target.value)}
+                  onBlur={() => setScoreInput(calculateScore(scoreInput, 50).toString())}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      setScoreInput(calculateScore(scoreInput, 50).toString());
+                    }
+                  }}
+                  sx={{ mb: 1 }}
+                  helperText="수식 입력 가능 (예: 40+5, 50-10, -5). 음수 입력 시 만점에서 차감됩니다."
+                />
+              )}
             </>
           )}
 
-          {(newExam.category === 'ESSAY' || newExam.category === 'ORAL') && (
-            <FormControl fullWidth sx={{ mb: 2 }}>
-              <InputLabel id="exam-grade-label">등급</InputLabel>
-              <Select
-                labelId="exam-grade-label"
-                value={newExam.grade}
-                label="등급"
-                onChange={(e) => setNewExam({ ...newExam, grade: e.target.value })}
-              >
-                <MenuItem value="A+">A+</MenuItem>
-                <MenuItem value="A">A</MenuItem>
-                <MenuItem value="A-">A-</MenuItem>
-                <MenuItem value="B+">B+</MenuItem>
-                <MenuItem value="B">B</MenuItem>
-                <MenuItem value="B-">B-</MenuItem>
-                <MenuItem value="C+">C+</MenuItem>
-                <MenuItem value="C">C</MenuItem>
-                <MenuItem value="C-">C-</MenuItem>
-                <MenuItem value="D">D</MenuItem>
-                <MenuItem value="F">F</MenuItem>
-              </Select>
-            </FormControl>
+          {(newExam.category === 'ESSAY' || newExam.category === 'ORAL') && !newExam.is_unsubmitted && (
+            <>
+              <FormControl fullWidth sx={{ mb: 2 }}>
+                <InputLabel id="exam-grade-label">등급</InputLabel>
+                <Select
+                  labelId="exam-grade-label"
+                  value={newExam.grade}
+                  label="등급"
+                  onChange={(e) => setNewExam({ ...newExam, grade: e.target.value })}
+                >
+                  <MenuItem value="A+">A+</MenuItem>
+                  <MenuItem value="A">A</MenuItem>
+                  <MenuItem value="A-">A-</MenuItem>
+                  <MenuItem value="B+">B+</MenuItem>
+                  <MenuItem value="B">B</MenuItem>
+                  <MenuItem value="B-">B-</MenuItem>
+                  <MenuItem value="C+">C+</MenuItem>
+                  <MenuItem value="C">C</MenuItem>
+                  <MenuItem value="C-">C-</MenuItem>
+                  <MenuItem value="D">D</MenuItem>
+                  <MenuItem value="F">F</MenuItem>
+                </Select>
+              </FormControl>
+              <TextField
+                fullWidth
+                multiline
+                rows={3}
+                label="코멘트"
+                value={newExam.comment}
+                onChange={(e) => setNewExam({ ...newExam, comment: e.target.value })}
+                sx={{ mb: 2 }}
+                placeholder="시험에 대한 코멘트를 입력하세요"
+              />
+            </>
           )}
           
           <FormControl fullWidth>
@@ -1015,15 +1081,20 @@ const StudentManagement: React.FC = () => {
                                 <Box key={exam.id} sx={{ mb: 1, p: 1, backgroundColor: '#f9f9f9', borderRadius: 1, border: '1px solid #eee' }}>
                                   <Typography variant="body2">
                                     <strong>- {exam.name}</strong>:{' '}
-                                    {exam.grade 
-                                      ? `${exam.grade} 등급` 
-                                      : `${exam.score}/${exam.max_score}점`}
-                                    {examAverage && !exam.grade && (
+                                    {exam.is_unsubmitted
+                                      ? '미제출'
+                                      : (exam.grade ? `${exam.grade} 등급` : `${exam.score}/${exam.max_score}점`)}
+                                    {examAverage && !exam.grade && !exam.is_unsubmitted && (
                                       <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
                                         (반 평균: {Math.round(examAverage.average_score * 10) / 10}점)
                                       </Typography>
                                     )}
                                   </Typography>
+                                  {exam.comment && (
+                                    <Typography variant="caption" display="block" sx={{ mt: 0.5, color: 'text.secondary', fontStyle: 'italic' }}>
+                                      (코멘트: {exam.comment})
+                                    </Typography>
+                                  )}
                                 </Box>
                               );
                             })}

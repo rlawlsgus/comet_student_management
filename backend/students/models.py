@@ -166,6 +166,8 @@ class Exam(models.Model):
     grade = models.CharField(
         max_length=2, choices=Grade.choices, null=True, blank=True, verbose_name="등급"
     )
+    comment = models.TextField(null=True, blank=True, verbose_name="코멘트")
+    is_unsubmitted = models.BooleanField(default=False, verbose_name="미제출 여부")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="생성일")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="수정일")
 
