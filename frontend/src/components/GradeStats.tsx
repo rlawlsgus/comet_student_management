@@ -3,9 +3,9 @@ import { Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead
 
 interface GradeData {
   exam_name: string;
+  max_score: number;
   average: number;
   highest: number;
-  lowest: number;
   count: number;
 }
 
@@ -37,9 +37,9 @@ const GradeStats: React.FC<GradeStatsProps> = ({ data }) => {
           <TableHead>
             <TableRow>
               <TableCell>시험명</TableCell>
+              <TableCell align="right">만점</TableCell>
               <TableCell align="right">평균</TableCell>
               <TableCell align="right">최고점</TableCell>
-              <TableCell align="right">최저점</TableCell>
               <TableCell align="right">응시자 수</TableCell>
             </TableRow>
           </TableHead>
@@ -49,9 +49,9 @@ const GradeStats: React.FC<GradeStatsProps> = ({ data }) => {
                 <TableCell component="th" scope="row">
                   {exam.exam_name}
                 </TableCell>
-                <TableCell align="right">{exam.average}점</TableCell>
-                <TableCell align="right">{exam.highest}점</TableCell>
-                <TableCell align="right">{exam.lowest}점</TableCell>
+                <TableCell align="right">{exam.max_score}점</TableCell>
+                <TableCell align="right">{Math.round(exam.average)}점</TableCell>
+                <TableCell align="right">{Math.round(exam.highest)}점</TableCell>
                 <TableCell align="right">{exam.count}명</TableCell>
               </TableRow>
             ))}

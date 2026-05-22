@@ -257,6 +257,10 @@ export const studentAPI = {
   getExamRecords: async (studentId: number) => {
     return apiCall(`/students/${studentId}/exam_records/`);
   },
+
+  getSupplementaryRecords: async (studentId: number) => {
+    return apiCall(`/students/${studentId}/supplementary_records/`);
+  },
 };
 
 // 출석 관련 API
@@ -436,6 +440,19 @@ export const notificationAPI = {
         student_ids: studentIds,
         target_date: targetDate,
         preview: false,
+      }),
+    });
+  },
+
+  // 보강 안내 알림톡 전송
+  sendSupplementaryNotification: async (studentId: number, date: string, content: string) => {
+    return apiCall("/notifications/", {
+      method: "POST",
+      body: JSON.stringify({
+        type: "supplementary",
+        student_id: studentId,
+        supplementary_date: date,
+        supplementary_content: content,
       }),
     });
   },

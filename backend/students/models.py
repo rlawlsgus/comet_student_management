@@ -193,10 +193,28 @@ class Exam(models.Model):
         elif self.category == self.Category.MOCK:
             if self.score is None:
                 raise ValueError("점수는 필수입니다.")
-            self.max_score = 50
+            if self.max_score is None:
+                self.max_score = 50
             if self.grade is not None:
                 raise ValueError("모의고사에는 등급을 입력할 수 없습니다.")
 
     def save(self, *args, **kwargs):
         self.clean()
         super().save(*args, **kwargs)
+
+
+class SupplementaryRecord(models.Model):
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, verbose_name="학생", related_name="supplementary_records"
+    )
+    date_info = models.CharField(max_length=100, verbose_name="보강 일시")
+    content = models.TextField(verbose_name="보강 내용")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="발송 일시")
+
+    class Meta:
+        verbose_name = "보강 안내 기록"
+        verbose_name_plural = "보강 안내 기록"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.student.name} - {self.date_info}"

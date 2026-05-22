@@ -7,7 +7,15 @@ from datetime import date
 import requests
 import calendar
 
-from ..models import User, Class, Student, Attendance, Exam, Subject
+from ..models import (
+    SupplementaryRecord,
+    User,
+    Class,
+    Student,
+    Attendance,
+    Exam,
+    Subject,
+)
 
 
 from rest_framework import permissions, status, viewsets
@@ -166,7 +174,7 @@ class DashboardView(APIView):
                 counts["absent"] = total_students - (counts["present"] + counts["late"])
             else:
                 counts["absent"] = 0
-            
+
             # Remove the temporary flag before returning
             del counts["is_session_day"]
             result.append({"date": d_str, **counts})
@@ -176,23 +184,25 @@ class DashboardView(APIView):
         recent_exams = Exam.objects.filter(
             attendance__class_info=selected_class,
             attendance__date__range=(first_day, last_day),
-        ).exclude(score__isnull=True)
+        ).exclude(score__isnull=True).exclude(max_score__isnull=True).exclude(max_score=0)
 
         exam_groups = {}
         for exam in recent_exams:
-            if exam.name not in exam_groups:
-                exam_groups[exam.name] = []
-            exam_groups[exam.name].append(exam.score)
+            # 시험 이름과 만점이 모두 같아야 같은 시험으로 취급
+            group_key = (exam.name, exam.max_score)
+            if group_key not in exam_groups:
+                exam_groups[group_key] = []
+            exam_groups[group_key].append(exam.score)
 
         return [
             {
                 "exam_name": name,
-                "average": sum(scores) // len(scores) if scores else 0,
+                "max_score": max_score,
+                "average": round(sum(scores) / len(scores)) if scores else 0,
                 "highest": max(scores) if scores else 0,
-                "lowest": min(scores) if scores else 0,
                 "count": len(scores),
             }
-            for name, scores in exam_groups.items()
+            for (name, max_score), scores in exam_groups.items()
         ]
 
 
@@ -205,11 +215,12 @@ class AlimtalkService:
         self.api_url = settings.BIZM_API_URL
         self.user_id = settings.BIZM_USER_ID
         self.profile_key = settings.BIZM_PROFILE_KEY
-        self.template_id = settings.BIZM_REPORT_TEMPLATE_ID
+        self.report_template_id = settings.BIZM_REPORT_TEMPLATE_ID
+        self.supp_template_id = settings.BIZM_SUPPLEMENTARY_TEMPLATE_ID
         self.headers = {"Content-type": "application/json", "userid": self.user_id}
 
-    def send(self, notification_data, retry=True):
-        payload = self._build_payload(notification_data)
+    def send(self, notification_data, tmpl_type="report", retry=True):
+        payload = self._build_payload(notification_data, tmpl_type)
         if not payload:
             return False, "INVALID_PAYLOAD"
 
@@ -237,17 +248,17 @@ class AlimtalkService:
                 return False, "K120"
 
             if retry:
-                return self.send(notification_data, retry=False)
+                return self.send(notification_data, tmpl_type, retry=False)
             return False, error_code
         except Exception as e:
             if retry:
-                return self.send(notification_data, retry=False)
+                return self.send(notification_data, tmpl_type, retry=False)
             return False, "CONNECTION_ERROR"
 
-    def send_bulk(self, bulk_data):
+    def send_bulk(self, bulk_data, tmpl_type="report"):
         valid_items = []
         for idx, item in enumerate(bulk_data):
-            p = self._build_payload(item)
+            p = self._build_payload(item, tmpl_type)
             if p:
                 valid_items.append({"idx": idx, "payload": p, "data": item})
 
@@ -271,7 +282,7 @@ class AlimtalkService:
                 retry_items.append(
                     {
                         "idx": d["idx"],
-                        "payload": self._build_payload(bulk_data[d["idx"]]),
+                        "payload": self._build_payload(bulk_data[d["idx"]], tmpl_type),
                         "data": bulk_data[d["idx"]],
                     }
                 )
@@ -315,17 +326,26 @@ class AlimtalkService:
                 failed_details.append({"idx": c["idx"], "code": "CONNECTION_ERROR"})
             return 0
 
-    def _build_payload(self, data):
-        phone = self._format_phone(data["student"]["parent_phone"])
+    def _build_payload(self, data, tmpl_type="report"):
+        if tmpl_type == "report":
+            phone = self._format_phone(data["student"]["parent_phone"])
+            template_id = self.report_template_id
+            msg = self._generate_report_msg(data)
+        elif tmpl_type == "supplementary":
+            phone = self._format_phone(data["parent_phone"])
+            template_id = self.supp_template_id
+            msg = self._generate_supp_msg(data)
+        else:
+            return None
+
         if not phone:
             return None
 
-        msg = self._generate_msg(data)
         return {
             "message_type": "AT",
             "phn": phone,
             "profile": self.profile_key,
-            "tmplId": self.template_id,
+            "tmplId": template_id,
             "msg": msg,
             "smsKind": "N",
         }
@@ -336,7 +356,21 @@ class AlimtalkService:
         cleaned = phone.replace("-", "").replace(" ", "")
         return "82" + cleaned[1:] if cleaned.startswith("010") else cleaned
 
-    def _generate_msg(self, data):
+    def _generate_supp_msg(self, data):
+        st_name = data["student_name"]
+        date = data["supplementary_date"]
+        content = data["supplementary_content"]
+
+        return f"""{st_name} 학생 보강 수업 안내
+
+■ 보강 일시: {date}
+
+■ 보강 내용:
+{content}
+
+늦지 않게 보내주세요"""
+
+    def _generate_report_msg(self, data):
         st_name = data["student"]["name"]
         att = data["attendance"]
 
@@ -357,10 +391,10 @@ class AlimtalkService:
                 line = f"- {e['name']}: {e['grade']} 등급"
             else:
                 line = f"- {e['name']}: 평가 완료"
-            
+
             if e.get("comment"):
                 line += f"\n  (코멘트: {e['comment']})"
-            
+
             exam_lines.append(line)
 
         exam_details = (
@@ -384,7 +418,7 @@ class AlimtalkService:
 
 class KakaoNotificationView(APIView):
     """
-    카카오 알림톡 발송 뷰 (단건/일괄)
+    카카오 알림톡 발송 뷰 (단건/일괄/보강)
     """
 
     permission_classes = [permissions.IsAuthenticated]
@@ -400,6 +434,8 @@ class KakaoNotificationView(APIView):
                 return self._handle_single(request)
             if mode == "bulk":
                 return self._handle_bulk(request)
+            if mode == "supplementary":
+                return self._handle_supplementary(request)
             return Response({"detail": "유효하지 않은 유형입니다."}, status=400)
         except Exception as e:
             return Response({"detail": str(e)}, status=500)
@@ -496,24 +532,69 @@ class KakaoNotificationView(APIView):
             }
         )
 
+    def _handle_supplementary(self, request):
+        s_id = request.data.get("student_id")
+        date = request.data.get("supplementary_date")
+        content = request.data.get("supplementary_content")
+
+        if not all([s_id, date, content]):
+            return Response({"detail": "필수 데이터가 누락되었습니다."}, status=400)
+
+        try:
+            student = Student.objects.get(id=s_id)
+        except Student.DoesNotExist:
+            return Response({"detail": "학생을 찾을 수 없습니다."}, status=404)
+
+        data = {
+            "student_name": student.name,
+            "parent_phone": student.parent_phone,
+            "supplementary_date": date,
+            "supplementary_content": content,
+        }
+
+        success, error_code = self.alimtalk.send(data, tmpl_type="supplementary")
+        if success:
+            # 보강 안내 기록 저장
+            SupplementaryRecord.objects.create(
+                student=student, date_info=date, content=content
+            )
+            return Response(
+                {"message": f"{student.name} 학생 보강 안내 전송 성공", "data": data}
+            )
+
+        detail = "발송 실패"
+        if error_code == "K120":
+            detail = "사용자가 알림톡을 차단했습니다."
+
+        return Response(
+            {"detail": detail, "error_code": error_code, "data": data},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     def _prepare_notification_data(self, student, attendance):
         related_exams = Exam.objects.filter(attendance=attendance)
 
-        # 반 평균 및 최고점 계산
-        stats = []
+        # 반 평균 및 최고점 계산 (원점수 기반, 이름+만점 기준)
+        exam_stats_map = {}
         if attendance.class_info:
-            stats = (
-                Exam.objects.filter(
-                    attendance__class_info=attendance.class_info,
-                    name__in=related_exams.values_list("name", flat=True),
-                )
-                .values("name")
-                .annotate(avg=Avg("score"), high=Max("score"))
-            )
-
+            for e in related_exams:
+                if e.score is not None and e.max_score:
+                    # 같은 반에서 이름과 만점이 동일한 시험들 필터링
+                    class_exams = Exam.objects.filter(
+                        attendance__class_info=attendance.class_info,
+                        name=e.name,
+                        max_score=e.max_score
+                    ).exclude(score__isnull=True)
+                    
+                    stats = class_exams.aggregate(avg=Avg("score"), high=Max("score"))
+                    exam_stats_map[(e.name, e.max_score)] = {
+                        "avg": stats["avg"] or 0,
+                        "high": stats["high"] or 0
+                    }
+            
         exams = []
         for e in related_exams:
-            s = next((x for x in stats if x["name"] == e.name), {})
+            s = exam_stats_map.get((e.name, e.max_score), {}) if attendance.class_info else {}
             exams.append(
                 {
                     "name": e.name,

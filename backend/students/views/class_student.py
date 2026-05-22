@@ -3,13 +3,14 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.db.models import Q
 
-from ..models import User, Class, Student, Exam
+from ..models import User, Class, Student, Exam, SupplementaryRecord
 from ..serializers import (
     ClassSerializer,
     StudentSerializer,
     StudentDetailSerializer,
     AttendanceSerializer,
     ExamSerializer,
+    SupplementaryRecordSerializer,
 )
 
 
@@ -179,8 +180,9 @@ class StudentViewSet(viewsets.ModelViewSet):
         return StudentSerializer
 
     def get_queryset(self):
-        queryset = Student.objects.all()
         user = self.request.user
+        # 기본적인 prefetch_related 추가 (반 정보)
+        queryset = Student.objects.all().prefetch_related("classes", "classes__subject")
 
         if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
             # 사용자의 과목에 속한 반의 학생이거나, "퇴원" 반 학생이거나, 반이 없는 학생
@@ -194,7 +196,9 @@ class StudentViewSet(viewsets.ModelViewSet):
         class_id = self.request.query_params.get("class_id", None)
         if class_id:
             queryset = queryset.filter(classes__id=class_id)
-        return queryset
+        
+        # 중복 제거
+        return queryset.distinct()
 
     def get_permissions(self):
         if self.action in ["create", "update", "partial_update", "destroy"]:
@@ -317,4 +321,21 @@ class StudentViewSet(viewsets.ModelViewSet):
             exams = exams.filter(Q(attendance__class_info__subject__in=user_subjects) | Q(attendance__class_info__name="퇴원"))
 
         serializer = ExamSerializer(exams, many=True)
+        return Response(serializer.data)
+
+    @action(detail=True, methods=["get"])
+    def supplementary_records(self, request, pk=None):
+        student = self.get_object()
+        user = request.user
+
+        if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
+            user_subjects = user.subjects.all()
+            if not student.classes.filter(Q(subject__in=user_subjects) | Q(name="퇴원")).exists() and student.classes.exists():
+                return Response(
+                    {"detail": "해당 학생의 보강 안내 기록에 접근할 권한이 없습니다."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        records = student.supplementary_records.all().order_by("-created_at")
+        serializer = SupplementaryRecordSerializer(records, many=True)
         return Response(serializer.data)

@@ -151,15 +151,18 @@ class ExamViewSet(viewsets.ModelViewSet):
         if class_id:
             queryset = queryset.filter(attendance__class_info_id=class_id)
 
+        # 점수 기반 시험 필터링
+        queryset = queryset.exclude(score__isnull=True).exclude(max_score__isnull=True).exclude(max_score=0)
+
+        # 시험 이름과 만점별로 그룹화하여 원점수 통계 계산
         exam_stats = (
-            queryset.values("name")
+            queryset.values("name", "max_score")
             .annotate(
                 average_score=Avg("score"),
-                max_score=Max("score"),
-                min_score=Min("score"),
+                highest_score=Max("score"),
                 count=Count("id"),
             )
-            .order_by("name")
+            .order_by("name", "max_score")
         )
 
         return Response(exam_stats)

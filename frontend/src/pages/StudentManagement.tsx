@@ -35,6 +35,7 @@ import { format } from 'date-fns';
 import { useParams, useNavigate } from 'react-router-dom';
 import DeleteIcon from '@mui/icons-material/Delete';
 import SendIcon from '@mui/icons-material/Send';
+import EventNoteIcon from '@mui/icons-material/EventNote';
 import { studentAPI, attendanceAPI, examAPI, notificationAPI } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -81,6 +82,13 @@ interface ExamAverage {
   max_score: number;
 }
 
+interface SupplementaryRecord {
+  id: number;
+  date_info: string;
+  content: string;
+  created_at: string;
+}
+
 const StudentManagement: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -89,12 +97,20 @@ const StudentManagement: React.FC = () => {
   const [attendances, setAttendances] = useState<Attendance[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [examAverages, setExamAverages] = useState<ExamAverage[]>([]);
+  const [supplementaryRecords, setSupplementaryRecords] = useState<SupplementaryRecord[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<number | 'all'>('all');
   const [openAttendanceDialog, setOpenAttendanceDialog] = useState(false);
   const [openExamDialog, setOpenExamDialog] = useState(false);
   const [openDeleteAttendanceDialog, setOpenDeleteAttendanceDialog] = useState(false);
   const [openDeleteExamDialog, setOpenDeleteExamDialog] = useState(false);
   const [openSendDialog, setOpenSendDialog] = useState(false);
+  const [openSupplementaryDialog, setOpenSupplementaryDialog] = useState(false);
+  const [supplementaryData, setSupplementaryData] = useState({
+    date: new Date(),
+    hour: '15',
+    minute: '00',
+    content: '',
+  });
   const [error, setError] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [selectedAttendances, setSelectedAttendances] = useState<number[]>([]);
@@ -169,17 +185,20 @@ const StudentManagement: React.FC = () => {
         attendanceData,
         examData,
         averageData,
+        supplementaryData,
       ] = await Promise.all([
         studentAPI.getStudent(studentId),
         studentAPI.getAttendanceRecords(studentId),
         studentAPI.getExamRecords(studentId),
         examAPI.getExamAverages(studentId),
+        studentAPI.getSupplementaryRecords(studentId),
       ]);
 
       setStudent(studentData);
       setAttendances(attendanceData);
       setExams(examData);
       setExamAverages(averageData);
+      setSupplementaryRecords(supplementaryData);
     } catch (error) {
 
       setError('학생 정보를 불러오는 중 오류가 발생했습니다.');
@@ -233,7 +252,7 @@ const StudentManagement: React.FC = () => {
     }
   };
 
-  const handleExamSubmit = async () => {
+  const handleExamSubmit = async (shouldOpenSupplementary: boolean = false) => {
     if (!student) return;
 
     const { category, name, max_score, grade, comment, is_unsubmitted, attendance } = newExam;
@@ -293,8 +312,45 @@ const StudentManagement: React.FC = () => {
         attendance: null,
       });
       setScoreInput('0');
+
+      if (shouldOpenSupplementary) {
+        setOpenSupplementaryDialog(true);
+      }
     } catch (error: any) {
       setError(error.message || '시험 기록 추가 중 오류가 발생했습니다.');
+    }
+  };
+
+  const handleSupplementarySubmit = async () => {
+    if (!student) return;
+    if (!supplementaryData.date || !supplementaryData.hour || !supplementaryData.minute || !supplementaryData.content) {
+      setSnackbar({ open: true, message: '모든 필드를 입력해주세요.', severity: 'error' });
+      return;
+    }
+
+    const hour = supplementaryData.hour.padStart(2, '0');
+    const minute = supplementaryData.minute.padStart(2, '0');
+    const formattedDate = `${format(supplementaryData.date, 'MM월 dd일')} ${hour}시 ${minute}분`;
+
+    try {
+      await notificationAPI.sendSupplementaryNotification(
+        student.id,
+        formattedDate,
+        supplementaryData.content
+      );
+      setSnackbar({ open: true, message: '보강 안내 알림톡이 전송되었습니다.', severity: 'success' });
+      setOpenSupplementaryDialog(false);
+      setSupplementaryData({
+        date: new Date(),
+        hour: '15',
+        minute: '00',
+        content: '',
+      });
+      // Refresh supplementary records
+      const updatedRecords = await studentAPI.getSupplementaryRecords(student.id);
+      setSupplementaryRecords(updatedRecords);
+    } catch (error: any) {
+      setSnackbar({ open: true, message: error.message || '전송 중 오류가 발생했습니다.', severity: 'error' });
     }
   };
 
@@ -493,11 +549,95 @@ const StudentManagement: React.FC = () => {
           >
             전송하기
           </Button>
+          <Button
+            variant="contained"
+            color="secondary"
+            startIcon={<EventNoteIcon />}
+            onClick={() => setOpenSupplementaryDialog(true)}
+          >
+            보강 안내 전송
+          </Button>
           <Button variant="outlined" onClick={() => navigate('/students')}>
             목록으로 돌아가기
           </Button>
         </Box>
       </Box>
+
+      {/* 보강 안내 다이얼로그 */}
+      <Dialog open={openSupplementaryDialog} onClose={() => setOpenSupplementaryDialog(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>보강 안내 알림톡 전송</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 3, mt: 1 }}>
+            학생과 학부모님께 보강 일정을 안내하는 알림톡을 전송합니다.
+          </Typography>
+          
+          <Box sx={{ mb: 2 }}>
+            <LocalizationProvider dateAdapter={AdapterDateFns}>
+              <DatePicker
+                label="보강 날짜"
+                value={supplementaryData.date}
+                onChange={(date) => setSupplementaryData({ ...supplementaryData, date: date || new Date() })}
+                sx={{ width: '100%', mb: 2 }}
+              />
+            </LocalizationProvider>
+          </Box>
+
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
+            <TextField
+              label="시"
+              type="number"
+              value={supplementaryData.hour}
+              onChange={(e) => setSupplementaryData({ ...supplementaryData, hour: e.target.value })}
+              inputProps={{ min: 0, max: 23 }}
+              sx={{ width: '80px' }}
+            />
+            <Typography>시</Typography>
+            <TextField
+              label="분"
+              type="number"
+              value={supplementaryData.minute}
+              onChange={(e) => setSupplementaryData({ ...supplementaryData, minute: e.target.value })}
+              inputProps={{ min: 0, max: 59, step: 5 }}
+              sx={{ width: '80px' }}
+            />
+            <Typography>분</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+              (24시간 형식)
+            </Typography>
+          </Box>
+
+          <TextField
+            fullWidth
+            multiline
+            rows={4}
+            label="보강 세부 내용"
+            placeholder="예: 1단원 내용 보충 및 재시험"
+            value={supplementaryData.content}
+            onChange={(e) => setSupplementaryData({ ...supplementaryData, content: e.target.value })}
+            sx={{ mb: 2 }}
+          />
+          
+          <Divider sx={{ my: 2 }} />
+          
+          <Typography variant="subtitle2" sx={{ mb: 1 }}>전송 메시지 미리보기:</Typography>
+          <Box sx={{ p: 2, bgcolor: '#f5f5f5', borderRadius: 1, whiteSpace: 'pre-wrap', fontSize: '0.875rem' }}>
+            {`${student?.name} 학생 보강 수업 안내
+
+■ 보강 일시: ${format(supplementaryData.date, 'MM월 dd일')} ${supplementaryData.hour}시 ${supplementaryData.minute}분
+
+■ 보강 내용:
+${supplementaryData.content || '(내용 입력)'}
+
+늦지 않게 보내주세요`}
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpenSupplementaryDialog(false)}>취소</Button>
+          <Button onClick={handleSupplementarySubmit} variant="contained" color="secondary">
+            전송하기
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Paper sx={{ p: 2, mb: 3 }}>
         <FormControl>
@@ -674,6 +814,50 @@ const StudentManagement: React.FC = () => {
                       <TableCell>{exam.exam_date}</TableCell>
                     </TableRow>
                   ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Paper>
+        </Box>
+
+        <Box>
+          <Paper sx={{ p: 2 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
+              <Typography variant="h6">
+                보강 안내 기록
+              </Typography>
+            </Box>
+            <TableContainer sx={{ maxHeight: 600 }}>
+              <Table stickyHeader>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>보강 일시</TableCell>
+                    <TableCell>보강 내용</TableCell>
+                    <TableCell>발송 일시</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {supplementaryRecords.length > 0 ? (
+                    supplementaryRecords.map((record) => (
+                      <TableRow key={record.id}>
+                        <TableCell sx={{ fontWeight: 'bold', whiteSpace: 'nowrap' }}>
+                          {record.date_info}
+                        </TableCell>
+                        <TableCell sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                          {record.content}
+                        </TableCell>
+                        <TableCell sx={{ color: 'text.secondary', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
+                          {format(new Date(record.created_at), 'yyyy-MM-dd HH:mm')}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={3} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                        보강 안내 기록이 없습니다.
+                      </TableCell>
+                    </TableRow>
+                  )}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -865,8 +1049,14 @@ const StudentManagement: React.FC = () => {
                 fullWidth
                 type="number"
                 label="만점"
-                value={50}
-                disabled
+                value={newExam.max_score}
+                onChange={(e) => {
+                  const value = Number(e.target.value);
+                  if (value > 0) {
+                    setNewExam({ ...newExam, max_score: value });
+                  }
+                }}
+                inputProps={{ min: 1, step: 'any' }}
                 sx={{ mb: 2 }}
               />
               {!newExam.is_unsubmitted && (
@@ -875,10 +1065,10 @@ const StudentManagement: React.FC = () => {
                   label="점수"
                   value={scoreInput}
                   onChange={(e) => setScoreInput(e.target.value)}
-                  onBlur={() => setScoreInput(calculateScore(scoreInput, 50).toString())}
+                  onBlur={() => setScoreInput(calculateScore(scoreInput, newExam.max_score).toString())}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
-                      setScoreInput(calculateScore(scoreInput, 50).toString());
+                      setScoreInput(calculateScore(scoreInput, newExam.max_score).toString());
                     }
                   }}
                   sx={{ mb: 1 }}
@@ -949,7 +1139,12 @@ const StudentManagement: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenExamDialog(false)}>취소</Button>
-          <Button onClick={handleExamSubmit} variant="contained">
+          {newExam.is_unsubmitted && (
+            <Button onClick={() => handleExamSubmit(true)} variant="contained" color="secondary">
+              저장 및 보강 안내
+            </Button>
+          )}
+          <Button onClick={() => handleExamSubmit(false)} variant="contained" color="primary">
             저장
           </Button>
         </DialogActions>

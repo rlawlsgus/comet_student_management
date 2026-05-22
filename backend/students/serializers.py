@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth import authenticate
-from .models import User, Class, Student, Attendance, Exam, Subject
+from .models import SupplementaryRecord, User, Class, Student, Attendance, Exam, Subject
 
 
 class SubjectSerializer(serializers.ModelSerializer):
@@ -17,7 +17,15 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "username", "name", "role", "subjects", "subject_ids", "date_joined"]
+        fields = [
+            "id",
+            "username",
+            "name",
+            "role",
+            "subjects",
+            "subject_ids",
+            "date_joined",
+        ]
         read_only_fields = ["id", "date_joined"]
 
 
@@ -30,7 +38,14 @@ class UserCreateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["username", "password", "confirm_password", "name", "role", "subjects"]
+        fields = [
+            "username",
+            "password",
+            "confirm_password",
+            "name",
+            "role",
+            "subjects",
+        ]
 
     def validate_username(self, value):
         """아이디 검증"""
@@ -194,7 +209,7 @@ class ClassSerializer(serializers.ModelSerializer):
         # "퇴원" 반일 경우 null 허용
         if self.initial_data.get("name") == "퇴원":
             return value
-        
+
         if value is None:
             raise serializers.ValidationError("과목은 필수 입력 항목입니다.")
         return value
@@ -262,8 +277,6 @@ class StudentSerializer(serializers.ModelSerializer):
     classes = serializers.PrimaryKeyRelatedField(
         many=True, queryset=Class.objects.all(), required=False
     )
-    attendance_stats = serializers.SerializerMethodField()
-    exam_stats = serializers.SerializerMethodField()
 
     class Meta:
         model = Student
@@ -274,51 +287,10 @@ class StudentSerializer(serializers.ModelSerializer):
             "parent_phone",
             "student_phone",
             "school",
-            "attendance_stats",
-            "exam_stats",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
-
-    def get_attendance_stats(self, obj):
-        request = self.context.get("request")
-        user = request.user if request else None
-
-        attendances = obj.attendance_set.all()
-        if user and user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            attendances = attendances.filter(class_info__subject__in=user.subjects.all())
-
-        total_classes = attendances.count()
-        attended_classes = attendances.filter(is_late=False).count()
-        late_count = attendances.filter(is_late=True).count()
-
-        return {
-            "total_classes": total_classes,
-            "attended_classes": attended_classes,
-            "late_count": late_count,
-        }
-
-    def get_exam_stats(self, obj):
-        request = self.context.get("request")
-        user = request.user if request else None
-
-        exams = Exam.objects.filter(attendance__student=obj)
-        if user and user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            exams = exams.filter(attendance__class_info__subject__in=user.subjects.all())
-
-        if not exams.exists():
-            return {"average_score": 0, "highest_score": 0, "lowest_score": 0}
-
-        scores = [s for s in exams.values_list("score", flat=True) if s is not None]
-        if not scores:
-            return {"average_score": 0, "highest_score": 0, "lowest_score": 0}
-
-        return {
-            "average_score": sum(scores) // len(scores),
-            "highest_score": max(scores),
-            "lowest_score": min(scores),
-        }
 
     def to_representation(self, instance):
         ret = super().to_representation(instance)
@@ -336,13 +308,13 @@ class StudentSerializer(serializers.ModelSerializer):
 
             # 선생님이나 조교인 경우 접근 가능한 반만 필터링
             if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-                class_ids = ret.get("classes", [])
-                from django.db.models import Q
-                filtered_class_ids = list(
-                    Class.objects.filter(
-                        Q(id__in=class_ids) & (Q(subject__in=user.subjects.all()) | Q(name="퇴원"))
-                    ).values_list("id", flat=True)
-                )
+                # prefetch_related("classes")를 통해 이미 로드된 데이터 사용
+                user_subjects = list(user.subjects.all())
+                
+                filtered_class_ids = [
+                    c.id for c in instance.classes.all()
+                    if c.name == "퇴원" or (c.subject in user_subjects)
+                ]
                 ret["classes"] = filtered_class_ids
         return ret
 
@@ -368,7 +340,7 @@ class StudentSerializer(serializers.ModelSerializer):
 
         # 숫자만 추출
         digits = "".join(filter(str.isdigit, value))
-        
+
         if not digits.startswith("010") or len(digits) != 11:
             raise serializers.ValidationError(
                 "올바른 휴대전화 번호 형식이 아닙니다. (예: 010-0000-0000)"
@@ -384,7 +356,7 @@ class StudentSerializer(serializers.ModelSerializer):
 
         # 숫자만 추출
         digits = "".join(filter(str.isdigit, value))
-        
+
         if not digits.startswith("010") or len(digits) != 11:
             raise serializers.ValidationError(
                 "올바른 휴대전화 번호 형식이 아닙니다. (예: 010-0000-0000)"
@@ -449,6 +421,13 @@ class AttendanceSerializer(serializers.ModelSerializer):
             "ADDITIONAL": "추가",
         }
         return class_types.get(obj.class_type, obj.class_type)
+
+
+class SupplementaryRecordSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SupplementaryRecord
+        fields = ["id", "student", "date_info", "content", "created_at"]
+        read_only_fields = ["id", "created_at"]
 
 
 class ExamSerializer(serializers.ModelSerializer):
@@ -522,7 +501,8 @@ class ExamSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     "모의고사에는 등급을 입력할 수 없습니다."
                 )
-            data["max_score"] = 50  # 모의고사는 만점 50점으로 고정
+            if "max_score" not in data or not data["max_score"]:
+                data["max_score"] = 50
             if score > data["max_score"]:
                 raise serializers.ValidationError("점수는 만점을 초과할 수 없습니다.")
 
@@ -549,7 +529,9 @@ class StudentDetailSerializer(StudentSerializer):
 
         attendances = obj.attendance_set.all().order_by("-date")
         if user and user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            attendances = attendances.filter(class_info__subject__in=user.subjects.all())
+            attendances = attendances.filter(
+                class_info__subject__in=user.subjects.all()
+            )
 
         return AttendanceSerializer(attendances, many=True, context=self.context).data
 
@@ -561,7 +543,9 @@ class StudentDetailSerializer(StudentSerializer):
             "-attendance__date"
         )
         if user and user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            exams = exams.filter(attendance__class_info__subject__in=user.subjects.all())
+            exams = exams.filter(
+                attendance__class_info__subject__in=user.subjects.all()
+            )
 
         return ExamSerializer(exams, many=True, context=self.context).data
 
@@ -584,7 +568,10 @@ class StudentDetailSerializer(StudentSerializer):
             # 선생님이나 조교인 경우 접근 가능한 반만 필터링
             if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
                 from django.db.models import Q
-                classes_queryset = instance.classes.filter(Q(subject__in=user.subjects.all()) | Q(name="퇴원"))
+
+                classes_queryset = instance.classes.filter(
+                    Q(subject__in=user.subjects.all()) | Q(name="퇴원")
+                )
             else:
                 classes_queryset = instance.classes.all()
         else:

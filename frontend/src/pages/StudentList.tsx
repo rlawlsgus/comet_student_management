@@ -287,7 +287,15 @@ const StudentList: React.FC = () => {
     }
   };
 
-  const handleExamSubmit = async () => {
+  const [openSupplementaryDialog, setOpenSupplementaryDialog] = useState(false);
+  const [supplementaryData, setSupplementaryData] = useState({
+    date: new Date(),
+    hour: '15',
+    minute: '00',
+    content: '',
+  });
+
+  const handleExamSubmit = async (shouldOpenSupplementary: boolean = false) => {
     if (!selectedStudent) return;
 
     const { category, name, max_score, grade, comment, is_unsubmitted, attendance } = newExam;
@@ -351,10 +359,44 @@ const StudentList: React.FC = () => {
         attendance: null,
       });
       setScoreInput('0');
+
+      if (shouldOpenSupplementary) {
+        setOpenSupplementaryDialog(true);
+      }
     } catch (error: any) {
       const errText = error.response?.data?.detail || error.message || '시험 기록 추가 중 오류가 발생했습니다.';
       setError(errText);
       setSnackbar({ open: true, message: errText, severity: 'error' });
+    }
+  };
+
+  const handleSupplementarySubmit = async () => {
+    if (!selectedStudent) return;
+    if (!supplementaryData.date || !supplementaryData.hour || !supplementaryData.minute || !supplementaryData.content) {
+      setSnackbar({ open: true, message: '모든 필드를 입력해주세요.', severity: 'error' });
+      return;
+    }
+
+    const hour = supplementaryData.hour.padStart(2, '0');
+    const minute = supplementaryData.minute.padStart(2, '0');
+    const formattedDate = `${format(supplementaryData.date, 'MM월 dd일')} ${hour}시 ${minute}분`;
+
+    try {
+      await notificationAPI.sendSupplementaryNotification(
+        selectedStudent.id,
+        formattedDate,
+        supplementaryData.content
+      );
+      setSnackbar({ open: true, message: '보강 안내 알림톡이 전송되었습니다.', severity: 'success' });
+      setOpenSupplementaryDialog(false);
+      setSupplementaryData({
+        date: new Date(),
+        hour: '15',
+        minute: '00',
+        content: '',
+      });
+    } catch (error: any) {
+      setSnackbar({ open: true, message: error.message || '전송 중 오류가 발생했습니다.', severity: 'error' });
     }
   };
 
@@ -555,8 +597,6 @@ const StudentList: React.FC = () => {
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>학생 전화번호</TableCell>
                 </>
               )}
-              <TableCell sx={{ whiteSpace: 'nowrap' }}>지각률</TableCell>
-              <TableCell sx={{ whiteSpace: 'nowrap' }}>평균 점수</TableCell>
               <TableCell sx={{ whiteSpace: 'nowrap' }}>관리</TableCell>
             </TableRow>
           </TableHead>
@@ -578,12 +618,6 @@ const StudentList: React.FC = () => {
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{student.student_phone || '-'}</TableCell>
                   </>
                 )}
-                <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                  {student.attendance_stats.total_classes > 0 
-                    ? `${Math.round((student.attendance_stats.late_count / student.attendance_stats.total_classes) * 100)}%`
-                    : '0%'}
-                </TableCell>
-                <TableCell sx={{ whiteSpace: 'nowrap' }}>{student.exam_stats.average_score}점</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                   <Box sx={{ display: 'flex', gap: 0.5 }}>
                     <Tooltip title="출석 기록 추가"><IconButton size="small" onClick={() => { setSelectedStudent(student); setOpenAttendanceDialog(true); }} color="info"><AssignmentIcon /></IconButton></Tooltip>
@@ -745,8 +779,14 @@ const StudentList: React.FC = () => {
                 fullWidth
                 type="number"
                 label="만점"
-                value={50}
-                disabled
+                value={newExam.max_score}
+                onChange={(e) => {
+                  const value = Number(e.target.value);
+                  if (value > 0) {
+                    setNewExam({ ...newExam, max_score: value });
+                  }
+                }}
+                inputProps={{ min: 1, step: 'any' }}
                 sx={{ mb: 2 }}
               />
               {!newExam.is_unsubmitted && (
@@ -755,10 +795,10 @@ const StudentList: React.FC = () => {
                   label="점수"
                   value={scoreInput}
                   onChange={(e) => setScoreInput(e.target.value)}
-                  onBlur={() => setScoreInput(calculateScore(scoreInput, 50).toString())}
+                  onBlur={() => setScoreInput(calculateScore(scoreInput, newExam.max_score).toString())}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
-                      setScoreInput(calculateScore(scoreInput, 50).toString());
+                      setScoreInput(calculateScore(scoreInput, newExam.max_score).toString());
                     }
                   }}
                   sx={{ mb: 1 }}
@@ -829,7 +869,12 @@ const StudentList: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenExamDialog(false)}>취소</Button>
-          <Button onClick={handleExamSubmit} variant="contained">추가</Button>
+          {newExam.is_unsubmitted && (
+            <Button onClick={() => handleExamSubmit(true)} variant="contained" color="secondary">
+              저장 및 보강 안내
+            </Button>
+          )}
+          <Button onClick={() => handleExamSubmit(false)} variant="contained" color="primary">추가</Button>
         </DialogActions>
       </Dialog>
       
@@ -960,6 +1005,81 @@ const StudentList: React.FC = () => {
               {loading ? '재전송 중...' : '실패 건 재전송'}
             </Button>
           )}
+        </DialogActions>
+      </Dialog>
+      
+      <Dialog open={openSupplementaryDialog} onClose={() => setOpenSupplementaryDialog(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>보강 안내 알림톡 전송: {selectedStudent?.name}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 3, mt: 1 }}>
+            학생과 학부모님께 보강 일정을 안내하는 알림톡을 전송합니다.
+          </Typography>
+          
+          <Box sx={{ mb: 2 }}>
+            <LocalizationProvider dateAdapter={AdapterDateFns}>
+              <DatePicker
+                label="보강 날짜"
+                value={supplementaryData.date}
+                onChange={(date) => setSupplementaryData({ ...supplementaryData, date: date || new Date() })}
+                sx={{ width: '100%', mb: 2 }}
+              />
+            </LocalizationProvider>
+          </Box>
+
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
+            <TextField
+              label="시"
+              type="number"
+              value={supplementaryData.hour}
+              onChange={(e) => setSupplementaryData({ ...supplementaryData, hour: e.target.value })}
+              inputProps={{ min: 0, max: 23 }}
+              sx={{ width: '80px' }}
+            />
+            <Typography>시</Typography>
+            <TextField
+              label="분"
+              type="number"
+              value={supplementaryData.minute}
+              onChange={(e) => setSupplementaryData({ ...supplementaryData, minute: e.target.value })}
+              inputProps={{ min: 0, max: 59, step: 5 }}
+              sx={{ width: '80px' }}
+            />
+            <Typography>분</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+              (24시간 형식)
+            </Typography>
+          </Box>
+
+          <TextField
+            fullWidth
+            multiline
+            rows={4}
+            label="보강 세부 내용"
+            placeholder="예: 1단원 내용 보충 및 재시험"
+            value={supplementaryData.content}
+            onChange={(e) => setSupplementaryData({ ...supplementaryData, content: e.target.value })}
+            sx={{ mb: 2 }}
+          />
+          
+          <Divider sx={{ my: 2 }} />
+          
+          <Typography variant="subtitle2" sx={{ mb: 1 }}>전송 메시지 미리보기:</Typography>
+          <Box sx={{ p: 2, bgcolor: '#f5f5f5', borderRadius: 1, whiteSpace: 'pre-wrap', fontSize: '0.875rem' }}>
+            {`${selectedStudent?.name} 학생 보강 수업 안내
+
+■ 보강 일시: ${format(supplementaryData.date, 'MM월 dd일')} ${supplementaryData.hour}시 ${supplementaryData.minute}분
+
+■ 보강 내용:
+${supplementaryData.content || '(내용 입력)'}
+
+늦지 않게 보내주세요`}
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpenSupplementaryDialog(false)}>취소</Button>
+          <Button onClick={handleSupplementarySubmit} variant="contained" color="secondary">
+            전송하기
+          </Button>
         </DialogActions>
       </Dialog>
       

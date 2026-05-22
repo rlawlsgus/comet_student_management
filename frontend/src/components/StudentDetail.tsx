@@ -131,12 +131,16 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
       
       setLoadingAverages(true);
       try {
-        const classIds = student.classes.map(c => c.id);
-        const averagePromises = classIds.map(id => examAPI.getExamAverages(undefined, id));
+        // 만약 선택된 반 ID가 있다면 해당 반의 평균만 요청, 없다면 학생의 모든 반 평균 요청
+        const classIdsToFetch = selectedClassId 
+          ? [selectedClassId] 
+          : student.classes.map(c => c.id);
+
+        const averagePromises = classIdsToFetch.map(id => examAPI.getExamAverages(undefined, id));
         const results = await Promise.all(averagePromises);
         
-        const averagesByClass: ClassExamAverages = {};
-        classIds.forEach((id, index) => {
+        const averagesByClass: ClassExamAverages = { ...examAverages };
+        classIdsToFetch.forEach((id, index) => {
           averagesByClass[id] = results[index];
         });
         setExamAverages(averagesByClass);
@@ -148,7 +152,7 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
     };
 
     fetchExamAverages();
-  }, [student]);
+  }, [student, selectedClassId]);
 
   const filtered_attendance_records = useMemo(() => {
     return selectedClassId
@@ -162,25 +166,39 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
       : student?.exam_records ?? [];
   }, [student, selectedClassId]);
 
-  const attendanceRate = useMemo(() => {
-    const stats = student?.attendance_stats;
-    if (stats && stats.total_classes > 0) {
-      return (stats.attended_classes / stats.total_classes) * 100;
+  const attendance_stats = useMemo(() => {
+    if (!filtered_attendance_records || filtered_attendance_records.length === 0) {
+      return {
+        total_classes: 0,
+        attended_classes: 0,
+        late_count: 0,
+        rate: 0
+      };
     }
-    return 0;
-  }, [student?.attendance_stats]);
+
+    const total = filtered_attendance_records.length;
+    const lates = filtered_attendance_records.filter(r => r.is_late).length;
+    const attended = total - lates;
+
+    return {
+      total_classes: total,
+      attended_classes: attended,
+      late_count: lates,
+      rate: (attended / total) * 100
+    };
+  }, [filtered_attendance_records]);
 
   const exam_stats = useMemo(() => {
-    const scoreExams = filtered_exam_records.filter(exam => exam.score !== null);
+    const scoreExams = filtered_exam_records.filter(exam => exam.score !== null && exam.max_score && exam.max_score > 0);
     if (scoreExams.length === 0) return null;
 
-    const scores = scoreExams.map(exam => exam.score!);
-    const totalScore = scores.reduce((sum, score) => sum + score, 0);
+    // 각 시험의 백분율 점수 계산 (0-100)
+    const percentages = scoreExams.map(exam => (exam.score! / exam.max_score!) * 100);
     
     return {
-      average_score: Math.round(totalScore / scores.length),
-      highest_score: Math.max(...scores),
-      lowest_score: Math.min(...scores),
+      average_score: Math.round(percentages.reduce((sum, p) => sum + p, 0) / percentages.length),
+      highest_score: Math.round(Math.max(...percentages)),
+      lowest_score: Math.round(Math.min(...percentages)),
     };
   }, [filtered_exam_records]);
 
@@ -201,7 +219,6 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
         
         let yDomain: (string[] | number[]) = [0, 100];
         if (isGradeBased) yDomain = gradeOrder;
-        else if (isMockExam) yDomain = [0, 50];
 
         const data = exams
           .map((exam) => {
@@ -212,14 +229,14 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
               studentScore = exam.grade;
             } else if (exam.score !== null) {
               const classAverages = examAverages[exam.class_info] || [];
-              const examAverageData = classAverages.find((avg) => avg.name === exam.name);
+              const examAverageData = classAverages.find((avg) => avg.name === exam.name && avg.max_score === exam.max_score);
               
-              if (isMockExam) {
-                studentScore = exam.score;
-                if (examAverageData) classAverage = examAverageData.average_score;
-              } else if (exam.max_score !== null && exam.max_score > 0) {
+              if (exam.max_score !== null && exam.max_score > 0) {
                 studentScore = (exam.score / exam.max_score) * 100;
-                if (examAverageData) classAverage = (examAverageData.average_score / exam.max_score) * 100;
+                if (examAverageData) {
+                  // 평균값도 해당 시험의 만점 기준으로 백분율 계산
+                  classAverage = (examAverageData.average_score / exam.max_score) * 100;
+                }
               }
             }
 
@@ -258,12 +275,12 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
         <Paper elevation={3} sx={{ p: 2 }}>
           <Typography variant="subtitle2">{label}</Typography>
           <Typography variant="body2" sx={{ color: payload[0].color }}>
-            {`내 ${chartType === 'grade' ? '등급' : '점수'}: `}
+            {`내 ${chartType === 'grade' ? '등급' : '점수 (100점 환산)'}: `}
             {chartType === 'grade' ? data.studentScore : `${(data.studentScore as number).toFixed(1)}점`}
           </Typography>
           {chartType === 'score' && payload[1] && payload[1].value !== null && (
             <Typography variant="body2" sx={{ color: payload[1].color }}>
-              {`반 평균: ${payload[1].value.toFixed(1)}점`}
+              {`반 평균 (100점 환산): ${payload[1].value.toFixed(1)}점`}
             </Typography>
           )}
         </Paper>
@@ -280,7 +297,6 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
     );
   }
   
-  const { attendance_stats } = student;
   const currentChart = scoreChartData[currentChartIndex];
 
   return (
@@ -319,7 +335,7 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
               <TableBody>
                 {loadingAverages ? <TableRow><TableCell colSpan={4} align="center"><CircularProgress /></TableCell></TableRow> : filtered_exam_records.map((record) => {
                   const classAverages = examAverages[record.class_info] || [];
-                  const examAverage = classAverages.find(avg => avg.name === record.name);
+                  const examAverage = classAverages.find(avg => avg.name === record.name && avg.max_score === record.max_score);
                   const isGradeBased = record.category === 'ESSAY' || record.category === 'ORAL';
 
                   return (
@@ -361,13 +377,13 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
           <Card><CardContent>
             <Typography variant="h6" gutterBottom color="primary">출석 통계</Typography>
             <Box sx={{ mb: 2 }}>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}><Typography variant="body2">출석률</Typography><Typography variant="body2" fontWeight="bold">{Math.round(attendanceRate)}%</Typography></Box>
-              <LinearProgress variant="determinate" value={attendanceRate} sx={{ height: 8, borderRadius: 4 }}/>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}><Typography variant="body2">출석률</Typography><Typography variant="body2" fontWeight="bold">{Math.round(attendance_stats.rate)}%</Typography></Box>
+              <LinearProgress variant="determinate" value={attendance_stats.rate} sx={{ height: 8, borderRadius: 4 }}/>
             </Box>
             <Box sx={{ display: 'flex', gap: 2 }}>
-              <Box sx={{ flex: 1, textAlign: 'center' }}><Typography variant="h4" color="primary" fontWeight="bold">{attendance_stats?.total_classes || 0}</Typography><Typography variant="body2" color="text.secondary">총 수업</Typography></Box>
-              <Box sx={{ flex: 1, textAlign: 'center' }}><Typography variant="h4" color="success.main" fontWeight="bold">{attendance_stats?.attended_classes || 0}</Typography><Typography variant="body2" color="text.secondary">출석</Typography></Box>
-              <Box sx={{ flex: 1, textAlign: 'center' }}><Typography variant="h4" color="error.main" fontWeight="bold">{attendance_stats?.late_count || 0}</Typography><Typography variant="body2" color="text.secondary">지각</Typography></Box>
+              <Box sx={{ flex: 1, textAlign: 'center' }}><Typography variant="h4" color="primary" fontWeight="bold">{attendance_stats.total_classes}</Typography><Typography variant="body2" color="text.secondary">총 수업</Typography></Box>
+              <Box sx={{ flex: 1, textAlign: 'center' }}><Typography variant="h4" color="success.main" fontWeight="bold">{attendance_stats.attended_classes}</Typography><Typography variant="body2" color="text.secondary">출석</Typography></Box>
+              <Box sx={{ flex: 1, textAlign: 'center' }}><Typography variant="h4" color="error.main" fontWeight="bold">{attendance_stats.late_count}</Typography><Typography variant="body2" color="text.secondary">지각</Typography></Box>
             </Box>
           </CardContent></Card>
           
@@ -411,7 +427,7 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
           )}
 
           {exam_stats && <Card><CardContent>
-            <Typography variant="h6" gutterBottom color="primary">시험 통계</Typography>
+            <Typography variant="h6" gutterBottom color="primary">시험 통계 (100점 환산)</Typography>
             <Box sx={{ display: 'flex', gap: 2 }}>
               <Box sx={{ flex: 1, textAlign: 'center' }}><Typography variant="h4" color="primary" fontWeight="bold">{exam_stats.average_score}</Typography><Typography variant="body2" color="text.secondary">평균 점수</Typography></Box>
               <Box sx={{ flex: 1, textAlign: 'center' }}><Typography variant="h4" color="success.main" fontWeight="bold">{exam_stats.highest_score}</Typography><Typography variant="body2" color="text.secondary">최고 점수</Typography></Box>
