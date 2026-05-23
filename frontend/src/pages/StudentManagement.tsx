@@ -687,7 +687,14 @@ ${supplementaryData.content || '(내용 입력)'}
                 )}
                 <Button
                   variant="contained"
-                  onClick={() => setOpenAttendanceDialog(true)}
+                  onClick={() => {
+                    setNewAttendance({
+                      ...newAttendance,
+                      is_late: 'false',
+                      date: new Date()
+                    });
+                    setOpenAttendanceDialog(true);
+                  }}
                 >
                   출석 기록 추가
                 </Button>

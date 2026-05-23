@@ -637,7 +637,24 @@ const StudentList: React.FC = () => {
                 )}
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                   <Box sx={{ display: 'flex', gap: 0.5 }}>
-                    <Tooltip title="출석 기록 추가"><IconButton size="small" onClick={() => { setSelectedStudent(student); setOpenAttendanceDialog(true); }} color="info"><AssignmentIcon /></IconButton></Tooltip>
+                    <Tooltip title="출석 기록 추가">
+                      <IconButton 
+                        size="small" 
+                        onClick={() => { 
+                          setSelectedStudent(student); 
+                          setNewAttendance({
+                            ...newAttendance,
+                            class_info: student.classes[0] || null,
+                            is_late: 'false',
+                            date: new Date()
+                          });
+                          setOpenAttendanceDialog(true); 
+                        }} 
+                        color="info"
+                      >
+                        <AssignmentIcon />
+                      </IconButton>
+                    </Tooltip>
                     <Tooltip title="시험 기록 추가"><IconButton size="small" onClick={() => handleStudentSelectForExam(student)} color="warning"><SchoolIcon /></IconButton></Tooltip>
                     <Tooltip title="학생 관리"><IconButton size="small" onClick={() => navigate(`/students/${student.id}/management`)} color="default"><NoteIcon /></IconButton></Tooltip>
                     {canEdit && (
