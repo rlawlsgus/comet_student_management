@@ -24,8 +24,34 @@ const Login: React.FC = () => {
       await login(username, password);
       // 로그인 성공 후 항상 대시보드로 이동
       navigate('/', { replace: true });
-    } catch (error: any) {
-      setError(error.message || '로그인에 실패했습니다.');
+    } catch (err: any) {
+      // 한국 시간 기준 현재 시간 체크
+      const now = new Date();
+      const utc = now.getTime() + (now.getTimezoneOffset() * 60000);
+      const kstOffset = 9 * 60 * 60000;
+      const kstDate = new Date(utc + kstOffset);
+      
+      const hours = kstDate.getHours();
+      const minutes = kstDate.getMinutes();
+      const totalMinutes = hours * 60 + minutes;
+      
+      // 01:30 ~ 09:00 사이인지 체크 (90분 ~ 540분)
+      const isMaintenanceTime = totalMinutes >= 90 && totalMinutes <= 540;
+      
+      // 네트워크 에러(Fail to fetch 등)인 경우
+      const isNetworkError = err.message?.toLowerCase().includes('fetch') || 
+                             err.message?.toLowerCase().includes('network') ||
+                             err.message?.toLowerCase().includes('failed to connect');
+
+      if (isNetworkError) {
+        if (isMaintenanceTime) {
+          setError('서버 운영 시간이 아닙니다 (1:30~9:00)');
+        } else {
+          setError('서버 연결에 실패했습니다.');
+        }
+      } else {
+        setError(err.message || '로그인에 실패했습니다.');
+      }
     } finally {
       setLoading(false);
     }

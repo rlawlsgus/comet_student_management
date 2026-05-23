@@ -658,6 +658,15 @@ ${supplementaryData.content || '(내용 입력)'}
         </FormControl>
       </Paper>
 
+      <Alert severity="info" sx={{ mb: 3 }}>
+        <Box component="span" sx={{ display: 'block', mb: 0.5 }}>
+          ※ <strong>출석 기록</strong>을 체크해야 상단의 [전송하기] 버튼이 활성화됩니다.
+        </Box>
+        <Box component="span" sx={{ display: 'block' }}>
+          ※ 시험 기록 전송 시 <strong>시험 종류</strong>(복습테스트, 모의고사 등)는 알림톡 내용에 포함되지 않습니다.
+        </Box>
+      </Alert>
+
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <Box>
           <Paper sx={{ p: 2 }}>
@@ -1217,7 +1226,7 @@ ${supplementaryData.content || '(내용 입력)'}
           {selectedAttendances.length > 0 && student && (
             <>
               <Alert severity="info" sx={{ mb: 2 }}>
-                선택된 <strong>{selectedAttendances.length}개</strong>의 출석 기록을 학부모님께 전송합니다.
+                선택된 <strong>{selectedAttendances.length}개</strong>의 출석 기록을 학부모님께 전송합니다. (시험 종류는 전송 내용에 포함되지 않습니다)
               </Alert>
               
               <Typography variant="h6" sx={{ mb: 1 }}>

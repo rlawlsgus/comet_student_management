@@ -539,7 +539,20 @@ const StudentList: React.FC = () => {
   return (
     <Container maxWidth="lg" sx={{ mt: 4 }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 3 }}>
-        <Typography variant="h5" component="h1">학생 목록</Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+          <Typography variant="h5" component="h1">학생 목록</Typography>
+          <Chip 
+            label={`${filteredStudents.length}명`} 
+            variant="outlined" 
+            color="primary" 
+            size="small"
+            sx={{ 
+              fontWeight: 'bold',
+              height: '24px',
+              fontSize: '0.85rem'
+            }}
+          />
+        </Box>
         <Box sx={{ display: 'flex', gap: 2 }}>
           <Button variant="contained" color="secondary" startIcon={<SendIcon />} onClick={loadSendTargetData} disabled={filteredStudents.length === 0 || loadingSendData}>
             {loadingSendData ? '데이터 로딩 중...' : '일괄 전송'}
@@ -547,6 +560,10 @@ const StudentList: React.FC = () => {
           {canEdit && <Button variant="contained" color="primary" onClick={() => navigate('/students/new')}>학생 추가</Button>}
         </Box>
       </Box>
+
+      <Alert severity="info" sx={{ mb: 3 }}>
+        ※ 일괄 전송 시 오늘 출석 기록이 있는 학생들에게만 알림톡이 전송됩니다. 시험 종류는 알림톡 내용에 포함되지 않습니다.
+      </Alert>
 
       <Paper sx={{ p: 2, mb: 3 }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -892,7 +909,7 @@ const StudentList: React.FC = () => {
         <DialogTitle>일괄 알림톡 전송 확인</DialogTitle>
         <DialogContent>
           <Alert severity="info" sx={{ mb: 2 }}>
-            오늘 출석 기록이 있는 학생들의 정보를 학부모님께 전송합니다.
+            오늘 출석 기록이 있는 학생들의 정보를 학부모님께 전송합니다. (시험 종류는 전송 내용에 포함되지 않습니다)
           </Alert>
           <Typography variant="h6" sx={{ mb: 1 }}>전송 대상</Typography>
           <Typography sx={{ mb: 2 }}>
