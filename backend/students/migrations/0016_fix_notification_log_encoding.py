@@ -15,6 +15,8 @@ def fix_encoding(apps, schema_editor):
 
 class Migration(migrations.Migration):
 
+    atomic = False
+
     dependencies = [
         ("students", "0015_notificationlog"),
     ]
