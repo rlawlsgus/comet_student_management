@@ -1,6 +1,29 @@
 from rest_framework import serializers
 from django.contrib.auth import authenticate
-from .models import SupplementaryRecord, User, Class, Student, Attendance, Exam, Subject
+from .models import SupplementaryRecord, User, Class, Student, Attendance, Exam, Subject, NotificationLog
+
+
+class NotificationLogSerializer(serializers.ModelSerializer):
+    sender_name = serializers.CharField(source="sender.name", read_only=True)
+    student_name = serializers.CharField(source="student.name", read_only=True)
+    type_display = serializers.CharField(source="get_type_display", read_only=True)
+
+    class Meta:
+        model = NotificationLog
+        fields = [
+            "id",
+            "sender",
+            "sender_name",
+            "student",
+            "student_name",
+            "type",
+            "type_display",
+            "content",
+            "status",
+            "error_code",
+            "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
 
 
 class SubjectSerializer(serializers.ModelSerializer):

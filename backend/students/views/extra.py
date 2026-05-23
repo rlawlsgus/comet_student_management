@@ -1,6 +1,7 @@
-from rest_framework import permissions, status
+from rest_framework import permissions, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.decorators import action
 from django.db.models import Avg, Max, Min, Count
 from django.conf import settings
 from datetime import date
@@ -15,11 +16,9 @@ from ..models import (
     Attendance,
     Exam,
     Subject,
+    NotificationLog,
 )
-
-
-from rest_framework import permissions, status, viewsets
-from ..serializers import SubjectSerializer
+from ..serializers import SubjectSerializer, NotificationLogSerializer, SupplementaryRecordSerializer
 
 
 class SubjectViewSet(viewsets.ModelViewSet):
@@ -68,6 +67,28 @@ class SubjectViewSet(viewsets.ModelViewSet):
             )
 
         return super().destroy(request, *args, **kwargs)
+
+
+class NotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    알림톡 발송 이력 조회 뷰셋
+    """
+
+    serializer_class = NotificationLogSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        target_user_id = self.request.query_params.get("user_id")
+
+        # 관리자나 선생님은 모든 기록 또는 특정 사용자 기록 조회 가능
+        if user.role in [User.Role.ADMIN, User.Role.TEACHER]:
+            if target_user_id:
+                return NotificationLog.objects.filter(sender_id=target_user_id)
+            return NotificationLog.objects.all()
+
+        # 조교는 자신의 기록만 조회 가능
+        return NotificationLog.objects.filter(sender=user)
 
 
 class DashboardView(APIView):
@@ -463,6 +484,18 @@ class KakaoNotificationView(APIView):
 
         data = self._prepare_notification_data(student, attendance)
         success, error_code = self.alimtalk.send(data)
+        
+        # 발송 기록 저장
+        payload = self.alimtalk._build_payload(data, tmpl_type="report")
+        NotificationLog.objects.create(
+            sender=request.user,
+            student=student,
+            type=NotificationLog.Type.REPORT,
+            content=payload["msg"] if payload else "메시지 생성 실패",
+            status="SUCCESS" if success else "FAILED",
+            error_code=error_code
+        )
+
         if success:
             return Response({"message": f"{student.name} 학생 전송 성공", "data": data})
 
@@ -494,7 +527,6 @@ class KakaoNotificationView(APIView):
         for st in students:
             # 해당 날짜의 출석 기록 찾기
             att = Attendance.objects.filter(student=st, date=target_date).first()
-            # 만약 여러 반에 속해있다면, 선생님이 권한을 가진 반의 기록만 가져오도록 필터링 추가 필요할 수 있음
             if att and request.user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
                 if (
                     att.class_info
@@ -515,6 +547,24 @@ class KakaoNotificationView(APIView):
             return Response(bulk_data)
 
         success_count, failed_items = self.alimtalk.send_bulk(bulk_data)
+        
+        # 발송 기록 저장
+        failed_att_ids = {item["attendance"]["id"] for item in failed_items}
+        for data in bulk_data:
+            att_id = data["attendance"]["id"]
+            is_failed = att_id in failed_att_ids
+            error_code = next((item.get("error_code") for item in failed_items if item["attendance"]["id"] == att_id), None) if is_failed else None
+            
+            payload = self.alimtalk._build_payload(data, tmpl_type="report")
+            NotificationLog.objects.create(
+                sender=request.user,
+                student_id=data["student"]["id"],
+                type=NotificationLog.Type.REPORT,
+                content=payload["msg"] if payload else "메시지 생성 실패",
+                status="SUCCESS" if not is_failed else "FAILED",
+                error_code=error_code
+            )
+
         message = f"{success_count}명 전송 성공"
 
         blocked_count = sum(
@@ -553,6 +603,18 @@ class KakaoNotificationView(APIView):
         }
 
         success, error_code = self.alimtalk.send(data, tmpl_type="supplementary")
+        
+        # 발송 기록 저장
+        payload = self.alimtalk._build_payload(data, tmpl_type="supplementary")
+        NotificationLog.objects.create(
+            sender=request.user,
+            student=student,
+            type=NotificationLog.Type.SUPPLEMENTARY,
+            content=payload["msg"] if payload else "메시지 생성 실패",
+            status="SUCCESS" if success else "FAILED",
+            error_code=error_code
+        )
+
         if success:
             # 보강 안내 기록 저장
             SupplementaryRecord.objects.create(

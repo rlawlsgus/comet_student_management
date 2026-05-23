@@ -218,3 +218,32 @@ class SupplementaryRecord(models.Model):
 
     def __str__(self):
         return f"{self.student.name} - {self.date_info}"
+
+
+class NotificationLog(models.Model):
+    class Type(models.TextChoices):
+        REPORT = "REPORT", "정규 보고서"
+        SUPPLEMENTARY = "SUPPLEMENTARY", "보강 안내"
+
+    sender = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, verbose_name="발송자", related_name="sent_notifications"
+    )
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, verbose_name="학생", related_name="notification_logs"
+    )
+    type = models.CharField(
+        max_length=20, choices=Type.choices, verbose_name="알림 종류"
+    )
+    content = models.TextField(verbose_name="전송 내용")
+    status = models.CharField(max_length=20, default="SUCCESS", verbose_name="상태")
+    error_code = models.CharField(max_length=10, null=True, blank=True, verbose_name="에러 코드")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="발송 일시")
+
+    class Meta:
+        verbose_name = "알림톡 발송 기록"
+        verbose_name_plural = "알림톡 발송 기록"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        sender_name = self.sender.name if self.sender else "Unknown"
+        return f"{sender_name} -> {self.student.name} ({self.created_at})"

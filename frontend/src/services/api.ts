@@ -456,4 +456,10 @@ export const notificationAPI = {
       }),
     });
   },
+
+  // 알림톡 발송 이력 조회
+  getNotificationLogs: async (userId?: number) => {
+    const params = userId ? `?user_id=${userId}` : "";
+    return apiCall(`/notification-logs/${params}`);
+  },
 };

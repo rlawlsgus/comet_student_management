@@ -20,11 +20,18 @@ import {
   CircularProgress,
   Snackbar,
   Chip,
+  Divider,
 } from '@mui/material';
-import { Edit as EditIcon, Delete as DeleteIcon } from '@mui/icons-material';
+import { 
+  Edit as EditIcon, 
+  Delete as DeleteIcon,
+  Visibility as VisibilityIcon,
+  Chat as ChatIcon,
+} from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { userAPI } from '../services/api';
+import { userAPI, notificationAPI } from '../services/api';
+import { format } from 'date-fns';
 
 interface User {
   id: number;
@@ -35,13 +42,36 @@ interface User {
   date_joined: string;
 }
 
+interface NotificationLog {
+  id: number;
+  sender_name: string;
+  student_name: string;
+  type_display: string;
+  content: string;
+  status: string;
+  error_code: string | null;
+  created_at: string;
+}
+
 const UserList: React.FC = () => {
   const navigate = useNavigate();
   const { user: currentUser } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
+  
+  // 삭제 관련
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
+  
+  // 이력 관련
+  const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
+  const [notificationLogs, setNotificationLogs] = useState<NotificationLog[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  
+  // 이력 상세 관련
+  const [selectedLog, setSelectedLog] = useState<NotificationLog | null>(null);
+  const [openLogDialog, setOpenLogDialog] = useState(false);
+
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -74,6 +104,25 @@ const UserList: React.FC = () => {
   const handleDelete = (user: User) => {
     setSelectedUser(user);
     setDeleteDialogOpen(true);
+  };
+
+  const handleViewHistory = async (user: User) => {
+    setSelectedUser(user);
+    setHistoryDialogOpen(true);
+    setLoadingLogs(true);
+    try {
+      const logs = await notificationAPI.getNotificationLogs(user.id);
+      setNotificationLogs(logs);
+    } catch (err) {
+      // 에러 처리 생략
+    } finally {
+      setLoadingLogs(false);
+    }
+  };
+
+  const handleViewLogDetail = (log: NotificationLog) => {
+    setSelectedLog(log);
+    setOpenLogDialog(true);
   };
 
   const confirmDelete = async () => {
@@ -166,6 +215,7 @@ const UserList: React.FC = () => {
               <TableCell>역할</TableCell>
               <TableCell>과목</TableCell>
               <TableCell>가입일</TableCell>
+              <TableCell>발송이력</TableCell>
               {canEdit && <TableCell>관리</TableCell>}
             </TableRow>
           </TableHead>
@@ -190,6 +240,16 @@ const UserList: React.FC = () => {
                 <TableCell>
                   {new Date(user.date_joined).toLocaleDateString('ko-KR')}
                 </TableCell>
+                <TableCell>
+                  <IconButton
+                    color="info"
+                    onClick={() => handleViewHistory(user)}
+                    size="small"
+                    title="알림톡 발송 이력 보기"
+                  >
+                    <ChatIcon />
+                  </IconButton>
+                </TableCell>
                 {canEdit && (
                   <TableCell>
                     <IconButton
@@ -213,6 +273,113 @@ const UserList: React.FC = () => {
           </TableBody>
         </Table>
       </TableContainer>
+
+      {/* 발송 이력 다이얼로그 */}
+      <Dialog
+        open={historyDialogOpen}
+        onClose={() => setHistoryDialogOpen(false)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle>
+          {selectedUser?.name}님의 알림톡 발송 이력
+        </DialogTitle>
+        <DialogContent dividers>
+          {loadingLogs ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress /></Box>
+          ) : notificationLogs.length > 0 ? (
+            <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 500 }}>
+              <Table stickyHeader size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>날짜</TableCell>
+                    <TableCell>학생</TableCell>
+                    <TableCell>유형</TableCell>
+                    <TableCell>상태</TableCell>
+                    <TableCell align="center">상세</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {notificationLogs.map((log) => (
+                    <TableRow key={log.id}>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        {format(new Date(log.created_at), 'yyyy-MM-dd HH:mm')}
+                      </TableCell>
+                      <TableCell>{log.student_name}</TableCell>
+                      <TableCell>
+                        <Chip label={log.type_display} size="small" variant="outlined" />
+                      </TableCell>
+                      <TableCell>
+                        <Chip 
+                          label={log.status === 'SUCCESS' ? '성공' : '실패'} 
+                          size="small" 
+                          color={log.status === 'SUCCESS' ? 'success' : 'error'} 
+                        />
+                      </TableCell>
+                      <TableCell align="center">
+                        <IconButton size="small" onClick={() => handleViewLogDetail(log)}>
+                          <VisibilityIcon fontSize="small" />
+                        </IconButton>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          ) : (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <Typography color="text.secondary">발송 이력이 없습니다.</Typography>
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setHistoryDialogOpen(false)}>닫기</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 상세 내용 다이얼로그 */}
+      <Dialog open={openLogDialog} onClose={() => setOpenLogDialog(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>알림톡 발송 상세</DialogTitle>
+        <DialogContent dividers>
+          <Box sx={{ mb: 2 }}>
+            <Typography variant="subtitle2" color="text.secondary">발송 일시</Typography>
+            <Typography variant="body1">
+              {selectedLog && format(new Date(selectedLog.created_at), 'yyyy년 MM월 dd일 HH시 mm분')}
+            </Typography>
+          </Box>
+          <Box sx={{ mb: 2 }}>
+            <Typography variant="subtitle2" color="text.secondary">발송자</Typography>
+            <Typography variant="body1">{selectedLog?.sender_name}</Typography>
+          </Box>
+          <Box sx={{ mb: 2 }}>
+            <Typography variant="subtitle2" color="text.secondary">수신 학생</Typography>
+            <Typography variant="body1">{selectedLog?.student_name}</Typography>
+          </Box>
+          <Box sx={{ mb: 2 }}>
+            <Typography variant="subtitle2" color="text.secondary">전송 상태</Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Chip 
+                label={selectedLog?.status === 'SUCCESS' ? '성공' : '실패'} 
+                size="small" 
+                color={selectedLog?.status === 'SUCCESS' ? 'success' : 'error'} 
+              />
+              {selectedLog?.error_code && (
+                <Typography variant="caption" color="error">에러 코드: {selectedLog.error_code}</Typography>
+              )}
+            </Box>
+          </Box>
+          <Divider sx={{ my: 2 }} />
+          <Box>
+            <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>전송 내용</Typography>
+            <Paper variant="outlined" sx={{ p: 2, bgcolor: '#f8f9fa', whiteSpace: 'pre-wrap', fontSize: '0.9rem' }}>
+              {selectedLog?.content}
+            </Paper>
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpenLogDialog(false)}>닫기</Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog
         open={deleteDialogOpen}

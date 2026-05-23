@@ -9,6 +9,7 @@ router.register(r"students", views.StudentViewSet)
 router.register(r"attendances", views.AttendanceViewSet)
 router.register(r"exams", views.ExamViewSet)
 router.register(r"subjects", views.SubjectViewSet)
+router.register(r"notification-logs", views.NotificationLogViewSet, basename="notification-logs")
 
 urlpatterns = [
     path("", include(router.urls)),

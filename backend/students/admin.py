@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
-from .models import Subject, User, Class, Student, Attendance, Exam
+from .models import Subject, User, Class, Student, Attendance, Exam, SupplementaryRecord, NotificationLog
 
 
 @admin.register(Subject)
@@ -74,3 +74,19 @@ class ExamAdmin(admin.ModelAdmin):
     list_filter = ["score", "created_at", "attendance__class_info__subject__name"]
     search_fields = ["name", "attendance__student__name"]
     ordering = ["-created_at"]
+
+
+@admin.register(SupplementaryRecord)
+class SupplementaryRecordAdmin(admin.ModelAdmin):
+    list_display = ["student", "date_info", "created_at"]
+    search_fields = ["student__name", "content"]
+    ordering = ["-created_at"]
+
+
+@admin.register(NotificationLog)
+class NotificationLogAdmin(admin.ModelAdmin):
+    list_display = ["sender", "student", "type", "status", "created_at"]
+    list_filter = ["type", "status", "created_at"]
+    search_fields = ["student__name", "sender__name", "content"]
+    ordering = ["-created_at"]
+    readonly_fields = ["created_at"]
