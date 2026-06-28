@@ -1342,7 +1342,7 @@ ${supplementaryData.content || '(내용 입력)'}
                         disabled={loading || loadingSendData}
                       />
                     }
-                    label={<Typography variant="body2">동일 과목 전체 반 평균으로 전송 (체크하지 않으면 동일 반 평균으로 계산됩니다)</Typography>}
+                    label={<Typography variant="body2">전체 평균으로 보내기 (체크하지 않으면 반 평균으로 계산됩니다)</Typography>}
                   />
                 </Box>
 
