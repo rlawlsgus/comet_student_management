@@ -154,15 +154,15 @@ class ExamViewSet(viewsets.ModelViewSet):
         # 점수 기반 시험 필터링
         queryset = queryset.exclude(score__isnull=True).exclude(max_score__isnull=True).exclude(max_score=0)
 
-        # 시험 이름과 만점별로 그룹화하여 원점수 통계 계산
+        # 시험 이름, 만점, 시험 종류별로 그룹화하여 원점수 통계 계산
         exam_stats = (
-            queryset.values("name", "max_score")
+            queryset.values("name", "max_score", "category")
             .annotate(
                 average_score=Avg("score"),
                 highest_score=Max("score"),
                 count=Count("id"),
             )
-            .order_by("name", "max_score")
+            .order_by("name", "max_score", "category")
         )
 
         return Response(exam_stats)

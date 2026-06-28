@@ -407,19 +407,21 @@ export const dashboardAPI = {
 // 알림톡 전송 관련 API
 export const notificationAPI = {
   // 개별 알림톡 전송
-  sendSingleNotification: async (studentId: number, attendanceId: number) => {
+  sendSingleNotification: async (studentId: number, attendanceId: number, useSubjectAverage?: boolean, preview?: boolean) => {
     return apiCall("/notifications/", {
       method: "POST",
       body: JSON.stringify({
         type: "single",
         student_id: studentId,
         attendance_id: attendanceId,
+        use_subject_average: useSubjectAverage,
+        preview: preview || false,
       }),
     });
   },
 
   // 일괄 알림톡 미리보기
-  getBulkNotificationPreview: async (studentIds: number[], targetDate: string) => {
+  getBulkNotificationPreview: async (studentIds: number[], targetDate: string, useSubjectAverage?: boolean) => {
     return apiCall("/notifications/", {
       method: "POST",
       body: JSON.stringify({
@@ -427,12 +429,13 @@ export const notificationAPI = {
         student_ids: studentIds,
         target_date: targetDate,
         preview: true,
+        use_subject_average: useSubjectAverage,
       }),
     });
   },
 
   // 일괄 알림톡 전송
-  sendBulkNotification: async (studentIds: number[], targetDate: string) => {
+  sendBulkNotification: async (studentIds: number[], targetDate: string, useSubjectAverage?: boolean) => {
     return apiCall("/notifications/", {
       method: "POST",
       body: JSON.stringify({
@@ -440,6 +443,7 @@ export const notificationAPI = {
         student_ids: studentIds,
         target_date: targetDate,
         preview: false,
+        use_subject_average: useSubjectAverage,
       }),
     });
   },
@@ -458,8 +462,18 @@ export const notificationAPI = {
   },
 
   // 알림톡 발송 이력 조회
-  getNotificationLogs: async (userId?: number) => {
-    const params = userId ? `?user_id=${userId}` : "";
-    return apiCall(`/notification-logs/${params}`);
+  getNotificationLogs: async (userId?: number, page?: number) => {
+    const params = new URLSearchParams();
+    if (userId) params.append("user_id", userId.toString());
+    if (page) params.append("page", page.toString());
+    const queryStr = params.toString() ? `?${params.toString()}` : "";
+    return apiCall(`/notification-logs/${queryStr}`);
+  },
+
+  // 알림톡 발송 이력 초기화 (관리자 전용)
+  clearNotificationLogs: async () => {
+    return apiCall("/notification-logs/clear_logs/", {
+      method: "DELETE",
+    });
   },
 };

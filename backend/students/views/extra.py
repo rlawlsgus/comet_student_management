@@ -2,6 +2,7 @@ from rest_framework import permissions, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.decorators import action
+from rest_framework.pagination import PageNumberPagination
 from django.db.models import Avg, Max, Min, Count
 from django.conf import settings
 from datetime import date
@@ -69,6 +70,12 @@ class SubjectViewSet(viewsets.ModelViewSet):
         return super().destroy(request, *args, **kwargs)
 
 
+class NotificationLogPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
 class NotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
     """
     알림톡 발송 이력 조회 뷰셋
@@ -76,6 +83,7 @@ class NotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
 
     serializer_class = NotificationLogSerializer
     permission_classes = [permissions.IsAuthenticated]
+    pagination_class = NotificationLogPagination
 
     def get_queryset(self):
         user = self.request.user
@@ -89,6 +97,15 @@ class NotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
 
         # 조교는 자신의 기록만 조회 가능
         return NotificationLog.objects.filter(sender=user)
+
+    @action(detail=False, methods=["delete"])
+    def clear_logs(self, request):
+        user = request.user
+        if user.role != User.Role.ADMIN:
+            return Response({"detail": "관리자 권한이 필요합니다."}, status=status.HTTP_403_FORBIDDEN)
+
+        count, _ = NotificationLog.objects.all().delete()
+        return Response({"detail": f"성공적으로 {count}개의 발송 이력을 삭제했습니다."}, status=status.HTTP_200_OK)
 
 
 class DashboardView(APIView):
@@ -209,8 +226,8 @@ class DashboardView(APIView):
 
         exam_groups = {}
         for exam in recent_exams:
-            # 시험 이름과 만점이 모두 같아야 같은 시험으로 취급
-            group_key = (exam.name, exam.max_score)
+            # 시험 이름, 만점, 시험 종류가 모두 같아야 같은 시험으로 취급
+            group_key = (exam.name, exam.max_score, exam.category, exam.get_category_display())
             if group_key not in exam_groups:
                 exam_groups[group_key] = []
             exam_groups[group_key].append(exam.score)
@@ -219,11 +236,13 @@ class DashboardView(APIView):
             {
                 "exam_name": name,
                 "max_score": max_score,
+                "category": category,
+                "category_display": category_display,
                 "average": round(sum(scores) / len(scores)) if scores else 0,
                 "highest": max(scores) if scores else 0,
                 "count": len(scores),
             }
-            for (name, max_score), scores in exam_groups.items()
+            for (name, max_score, category, category_display), scores in exam_groups.items()
         ]
 
 
@@ -407,7 +426,8 @@ class AlimtalkService:
             elif e["score"] is not None:
                 avg = round(e["class_average"], 1) if e.get("class_average") else "-"
                 high = e["class_max_score"] if e.get("class_max_score") else "-"
-                line = f"- {e['name']}: {e['score']}점 / {e['max_score']}점\n  (반 평균: {avg}점 / 최고: {high}점)"
+                avg_label = e.get("average_label", "반 평균")
+                line = f"- {e['name']}: {e['score']}점 / {e['max_score']}점\n  ({avg_label}: {avg}점 / 최고: {high}점)"
             elif e["grade"]:
                 line = f"- {e['name']}: {e['grade']} 등급"
             else:
@@ -463,6 +483,8 @@ class KakaoNotificationView(APIView):
 
     def _handle_single(self, request):
         s_id, a_id = request.data.get("student_id"), request.data.get("attendance_id")
+        use_subject_average = request.data.get("use_subject_average", False)
+        preview = request.data.get("preview", False)
         if not s_id or not a_id:
             return Response({"detail": "필수 ID가 누락되었습니다."}, status=400)
 
@@ -482,7 +504,9 @@ class KakaoNotificationView(APIView):
             elif attendance.class_info and attendance.class_info.name != "퇴원":
                 return Response({"detail": "권한이 없습니다."}, status=403)
 
-        data = self._prepare_notification_data(student, attendance)
+        data = self._prepare_notification_data(student, attendance, use_subject_average=use_subject_average)
+        if preview:
+            return Response(data)
         success, error_code = self.alimtalk.send(data)
         
         # 발송 기록 저장
@@ -511,6 +535,7 @@ class KakaoNotificationView(APIView):
     def _handle_bulk(self, request):
         student_ids = request.data.get("student_ids", [])
         target_date = request.data.get("target_date")
+        use_subject_average = request.data.get("use_subject_average", False)
         if not student_ids or not target_date:
             return Response({"detail": "데이터가 누락되었습니다."}, status=400)
 
@@ -538,7 +563,7 @@ class KakaoNotificationView(APIView):
                     continue
 
             if att:
-                bulk_data.append(self._prepare_notification_data(st, att))
+                bulk_data.append(self._prepare_notification_data(st, att, use_subject_average=use_subject_average))
 
         if not bulk_data:
             return Response({"detail": "전송할 출석 기록이 없습니다."}, status=400)
@@ -633,30 +658,40 @@ class KakaoNotificationView(APIView):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    def _prepare_notification_data(self, student, attendance):
+    def _prepare_notification_data(self, student, attendance, use_subject_average=False):
         related_exams = Exam.objects.filter(attendance=attendance)
 
-        # 반 평균 및 최고점 계산 (원점수 기반, 이름+만점 기준)
+        # 반 평균 및 최고점 계산 (원점수 기반, 이름+만점+시험종류 기준)
         exam_stats_map = {}
         if attendance.class_info:
             for e in related_exams:
                 if e.score is not None and e.max_score:
-                    # 같은 반에서 이름과 만점이 동일한 시험들 필터링
-                    class_exams = Exam.objects.filter(
-                        attendance__class_info=attendance.class_info,
-                        name=e.name,
-                        max_score=e.max_score
-                    ).exclude(score__isnull=True)
+                    if use_subject_average and attendance.class_info.subject:
+                        # 같은 과목 모든 반에서 이름, 만점, 시험 종류가 동일한 시험들 필터링
+                        class_exams = Exam.objects.filter(
+                            attendance__class_info__subject=attendance.class_info.subject,
+                            name=e.name,
+                            max_score=e.max_score,
+                            category=e.category
+                        ).exclude(score__isnull=True)
+                    else:
+                        # 같은 반에서 이름, 만점, 시험 종류가 동일한 시험들 필터링
+                        class_exams = Exam.objects.filter(
+                            attendance__class_info=attendance.class_info,
+                            name=e.name,
+                            max_score=e.max_score,
+                            category=e.category
+                        ).exclude(score__isnull=True)
                     
                     stats = class_exams.aggregate(avg=Avg("score"), high=Max("score"))
-                    exam_stats_map[(e.name, e.max_score)] = {
+                    exam_stats_map[(e.name, e.max_score, e.category)] = {
                         "avg": stats["avg"] or 0,
                         "high": stats["high"] or 0
                     }
             
         exams = []
         for e in related_exams:
-            s = exam_stats_map.get((e.name, e.max_score), {}) if attendance.class_info else {}
+            s = exam_stats_map.get((e.name, e.max_score, e.category), {}) if attendance.class_info else {}
             exams.append(
                 {
                     "name": e.name,
@@ -667,6 +702,8 @@ class KakaoNotificationView(APIView):
                     "is_unsubmitted": e.is_unsubmitted,
                     "class_average": s.get("avg", 0),
                     "class_max_score": s.get("high", 0),
+                    "average_label": "전체 평균" if use_subject_average else "반 평균",
+                    "category_display": e.get_category_display(),
                 }
             )
 

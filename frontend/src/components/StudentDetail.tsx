@@ -70,6 +70,7 @@ interface ExamAverage {
   max_score: number;
   min_score: number;
   count: number;
+  category: string;
 }
 
 interface ClassExamAverages {
@@ -229,12 +230,11 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
               studentScore = exam.grade;
             } else if (exam.score !== null) {
               const classAverages = examAverages[exam.class_info] || [];
-              const examAverageData = classAverages.find((avg) => avg.name === exam.name && avg.max_score === exam.max_score);
+              const examAverageData = classAverages.find((avg) => avg.name === exam.name && avg.max_score === exam.max_score && avg.category === exam.category);
               
               if (exam.max_score !== null && exam.max_score > 0) {
                 studentScore = (exam.score / exam.max_score) * 100;
                 if (examAverageData) {
-                  // 평균값도 해당 시험의 만점 기준으로 백분율 계산
                   classAverage = (examAverageData.average_score / exam.max_score) * 100;
                 }
               }
@@ -335,7 +335,7 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
               <TableBody>
                 {loadingAverages ? <TableRow><TableCell colSpan={4} align="center"><CircularProgress /></TableCell></TableRow> : filtered_exam_records.map((record) => {
                   const classAverages = examAverages[record.class_info] || [];
-                  const examAverage = classAverages.find(avg => avg.name === record.name && avg.max_score === record.max_score);
+                  const examAverage = classAverages.find(avg => avg.name === record.name && avg.max_score === record.max_score && avg.category === record.category);
                   const isGradeBased = record.category === 'ESSAY' || record.category === 'ORAL';
 
                   return (

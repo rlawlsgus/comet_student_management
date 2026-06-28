@@ -27,15 +27,20 @@ import {
   Divider,
   Slider,
   Chip,
+  IconButton,
+  Tooltip,
+  CircularProgress,
 } from '@mui/material';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { format } from 'date-fns';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import DeleteIcon from '@mui/icons-material/Delete';
 import SendIcon from '@mui/icons-material/Send';
 import EventNoteIcon from '@mui/icons-material/EventNote';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { studentAPI, attendanceAPI, examAPI, notificationAPI } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -80,6 +85,7 @@ interface ExamAverage {
   name: string;
   average_score: number;
   max_score: number;
+  category: string;
 }
 
 interface SupplementaryRecord {
@@ -92,6 +98,23 @@ interface SupplementaryRecord {
 const StudentManagement: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const state = location.state as { filteredStudentIds?: number[] } | null;
+  const filteredStudentIds = state?.filteredStudentIds || [];
+  const currentStudentId = Number(id);
+  const currentIndex = filteredStudentIds.indexOf(currentStudentId);
+
+  const hasPrev = currentIndex > 0;
+  const prevStudentId = hasPrev ? filteredStudentIds[currentIndex - 1] : null;
+
+  const hasNext = currentIndex !== -1 && currentIndex < filteredStudentIds.length - 1;
+  const nextStudentId = hasNext ? filteredStudentIds[currentIndex + 1] : null;
+
+  const handleNavigateToStudent = (targetId: number) => {
+    navigate(`/students/${targetId}/management`, { state: { filteredStudentIds } });
+  };
+
   const { user: currentUser } = useAuth();
   const [student, setStudent] = useState<Student | null>(null);
   const [attendances, setAttendances] = useState<Attendance[]>([]);
@@ -104,6 +127,9 @@ const StudentManagement: React.FC = () => {
   const [openDeleteAttendanceDialog, setOpenDeleteAttendanceDialog] = useState(false);
   const [openDeleteExamDialog, setOpenDeleteExamDialog] = useState(false);
   const [openSendDialog, setOpenSendDialog] = useState(false);
+  const [useSubjectAverage, setUseSubjectAverage] = useState<boolean>(false);
+  const [sendTargets, setSendTargets] = useState<any[]>([]);
+  const [loadingSendData, setLoadingSendData] = useState(false);
   const [openSupplementaryDialog, setOpenSupplementaryDialog] = useState(false);
   const [supplementaryData, setSupplementaryData] = useState({
     date: new Date(),
@@ -257,7 +283,7 @@ const StudentManagement: React.FC = () => {
 
     const { category, name, max_score, grade, comment, is_unsubmitted, attendance } = newExam;
     const score = (category === 'REVIEW' || category === 'SCHOOL' || category === 'MOCK') 
-      ? calculateScore(scoreInput, category === 'MOCK' ? 50 : max_score)
+      ? calculateScore(scoreInput, max_score)
       : 0;
 
     if (!attendance) {
@@ -273,7 +299,7 @@ const StudentManagement: React.FC = () => {
       } else if (category === 'ESSAY' || category === 'ORAL') {
         examData = { ...examData, grade: 'F' };
       } else if (category === 'MOCK') {
-        examData = { ...examData, score: 0, max_score: 50 };
+        examData = { ...examData, score: 0, max_score };
       }
     } else {
       if (category === 'REVIEW' || category === 'SCHOOL') {
@@ -285,11 +311,11 @@ const StudentManagement: React.FC = () => {
       } else if (category === 'ESSAY' || category === 'ORAL') {
         examData = { ...examData, grade, comment };
       } else if (category === 'MOCK') {
-        if (score < 0 || score > 50) {
-          setError('점수는 0에서 50 사이여야 합니다.');
+        if (score < 0 || score > max_score) {
+          setError(`점수는 0에서 ${max_score} 사이여야 합니다.`);
           return;
         }
-        examData = { ...examData, score, max_score: 50 };
+        examData = { ...examData, score, max_score };
       }
     }
 
@@ -454,7 +480,7 @@ const StudentManagement: React.FC = () => {
       setError('');
       
       const promises = selectedAttendances.map(attendanceId => 
-        notificationAPI.sendSingleNotification(student.id, attendanceId)
+        notificationAPI.sendSingleNotification(student.id, attendanceId, useSubjectAverage)
       );
       
       const results = await Promise.allSettled(promises);
@@ -486,6 +512,7 @@ const StudentManagement: React.FC = () => {
       });
   
       setOpenSendDialog(false);
+      setUseSubjectAverage(false);
       setSelectedAttendances([]);
       fetchStudentData(student.id);
   
@@ -498,6 +525,34 @@ const StudentManagement: React.FC = () => {
     }
   };
 
+  const loadSendTargetData = async () => {
+    if (selectedAttendances.length === 0 || !student) return;
+
+    try {
+      setLoadingSendData(true);
+      setError('');
+      
+      const promises = selectedAttendances.map(attendanceId => 
+        notificationAPI.sendSingleNotification(student.id, attendanceId, useSubjectAverage, true)
+      );
+      
+      const results = await Promise.all(promises);
+      setSendTargets(results);
+      setOpenSendDialog(true);
+    } catch (error: any) {
+      const errorMessage = error.message || '전송 데이터를 불러오는 중 오류가 발생했습니다.';
+      setSnackbar({ open: true, message: errorMessage, severity: 'error' });
+    } finally {
+      setLoadingSendData(false);
+    }
+  };
+
+  useEffect(() => {
+    if (openSendDialog) {
+      loadSendTargetData();
+    }
+  }, [useSubjectAverage]);
+
   const handleSendButtonClick = () => {
     if (selectedAttendances.length === 0) {
       setSnackbar({
@@ -507,7 +562,7 @@ const StudentManagement: React.FC = () => {
       });
       return;
     }
-    setOpenSendDialog(true);
+    loadSendTargetData();
   };
 
   const handleSnackbarClose = () => {
@@ -535,10 +590,38 @@ const StudentManagement: React.FC = () => {
 
   return (
     <Container maxWidth="lg" sx={{ mt: 4, mb: 4 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 3 }}>
-        <Typography variant="h4">
-          {student.name} {student.school ? `(${student.school})` : ''} 학생 관리
-        </Typography>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          {filteredStudentIds.length > 0 && (
+            <Tooltip title="이전 학생">
+              <span>
+                <IconButton 
+                  onClick={() => handleNavigateToStudent(prevStudentId!)} 
+                  disabled={!hasPrev} 
+                  color="primary"
+                >
+                  <ChevronLeftIcon />
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
+          <Typography variant="h4">
+            {student.name} {student.school ? `(${student.school})` : ''} 학생 관리
+          </Typography>
+          {filteredStudentIds.length > 0 && (
+            <Tooltip title="다음 학생">
+              <span>
+                <IconButton 
+                  onClick={() => handleNavigateToStudent(nextStudentId!)} 
+                  disabled={!hasNext} 
+                  color="primary"
+                >
+                  <ChevronRightIcon />
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
+        </Box>
         <Box sx={{ display: 'flex', gap: 2 }}>
           <Button
             variant="contained"
@@ -994,7 +1077,7 @@ ${supplementaryData.content || '(내용 입력)'}
               labelId="exam-category-label"
               value={newExam.category}
               label="시험 종류"
-              onChange={(e) => setNewExam({ ...newExam, category: e.target.value })}
+              onChange={(e) => setNewExam({ ...newExam, category: e.target.value, score: 0, max_score: e.target.value === 'MOCK' ? 50 : 100 })}
             >
               <MenuItem value="REVIEW">복습테스트</MenuItem>
               <MenuItem value="ESSAY">서술테스트</MenuItem>
@@ -1224,120 +1307,142 @@ ${supplementaryData.content || '(내용 입력)'}
       {/* 전송 확인 다이얼로그 */}
       <Dialog 
         open={openSendDialog} 
-        onClose={() => setOpenSendDialog(false)}
+        onClose={() => { setOpenSendDialog(false); setUseSubjectAverage(false); }}
         maxWidth="lg"
         fullWidth
       >
         <DialogTitle>카카오톡 알림톡 전송 확인</DialogTitle>
         <DialogContent>
-          {selectedAttendances.length > 0 && student && (
-            <>
-              <Alert severity="info" sx={{ mb: 2 }}>
-                선택된 <strong>{selectedAttendances.length}개</strong>의 출석 기록을 학부모님께 전송합니다. (시험 종류는 전송 내용에 포함되지 않습니다)
-              </Alert>
-              
-              <Typography variant="h6" sx={{ mb: 1 }}>
-                전송 대상
-              </Typography>
-              <Typography sx={{ mb: 2 }}>
-                학생: <strong>{student.name}</strong><br />
-                학부모 연락처: <strong>{student.parent_phone}</strong><br />
-              </Typography>
+          {loadingSendData && sendTargets.length === 0 ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 5 }}>
+              <CircularProgress />
+            </Box>
+          ) : (
+            sendTargets.length > 0 && student && (
+              <>
+                <Alert severity="info" sx={{ mb: 2 }}>
+                  선택된 <strong>{selectedAttendances.length}개</strong>의 출석 기록을 학부모님께 전송합니다. (시험 종류는 전송 내용에 포함되지 않습니다)
+                </Alert>
+                
+                <Typography variant="h6" sx={{ mb: 1 }}>
+                  전송 대상
+                </Typography>
+                <Typography sx={{ mb: 2 }}>
+                  학생: <strong>{student.name}</strong><br />
+                  학부모 연락처: <strong>{student.parent_phone}</strong><br />
+                </Typography>
 
-              <Divider sx={{ my: 2 }} />
+                <Box sx={{ mb: 2, display: 'flex', alignItems: 'center' }}>
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={useSubjectAverage}
+                        onChange={(e) => setUseSubjectAverage(e.target.checked)}
+                        color="primary"
+                        disabled={loading || loadingSendData}
+                      />
+                    }
+                    label={<Typography variant="body2">동일 과목 전체 반 평균으로 전송 (체크하지 않으면 동일 반 평균으로 계산됩니다)</Typography>}
+                  />
+                </Box>
 
-              <Typography variant="h6" sx={{ mb: 2 }}>
-                전송할 내용 미리보기
-              </Typography>
-              
-              <Box sx={{ maxHeight: 500, overflow: 'auto', mb: 2 }}>
-                {selectedAttendances.map((attendanceId, index) => {
-                  const selectedAttendance = attendances.find(att => att.id === attendanceId);
-                  if (!selectedAttendance) return null;
+                <Divider sx={{ my: 2 }} />
 
-                  const relatedExams = exams.filter(exam => exam.attendance === selectedAttendance.id);
+                <Typography variant="h6" sx={{ mb: 2 }}>
+                  전송할 내용 미리보기
+                </Typography>
+                
+                <Box sx={{ maxHeight: 500, overflow: 'auto', mb: 2 }}>
+                  {sendTargets.map((target, index) => {
+                    const selectedAttendance = target.attendance;
+                    const relatedExams = target.exams;
 
-                  return (
-                    <Box key={attendanceId} sx={{ mb: 3, p: 2, border: '1px solid #e0e0e0', borderRadius: 1 }}>
-                      <Typography variant="h6" sx={{ mb: 1, color: 'primary.main' }}>
-                        {index + 1}. {selectedAttendance.date} - {selectedAttendance.class_type_display}
-                      </Typography>
-                      
-                      <Divider sx={{ my: 1 }} />
-
-                      <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 'bold' }}>
-                        출석 기록
-                      </Typography>
-                      <Box sx={{ pl: 1, mb: 2 }}>
-                        <Typography variant="body2">
-                          날짜: <strong>{selectedAttendance.date}</strong><br />
-                          수업 종류: <strong>{selectedAttendance.class_type_display}</strong><br />
-                          내용: <strong>{selectedAttendance.content || '내용 없음'}</strong><br />
-                          지각: <strong>{selectedAttendance.is_late ? '예' : '아니오'}</strong><br />
-                          숙제 이행도: <strong>{selectedAttendance.homework_completion}%</strong><br />
-                          숙제 정답률: <strong>{selectedAttendance.homework_accuracy}%</strong>
+                    return (
+                      <Box key={index} sx={{ mb: 3, p: 2, border: '1px solid #e0e0e0', borderRadius: 1 }}>
+                        <Typography variant="h6" sx={{ mb: 1, color: 'primary.main' }}>
+                          {index + 1}. {selectedAttendance.date} - {selectedAttendance.class_type_display}
                         </Typography>
-                      </Box>
+                        
+                        <Divider sx={{ my: 1 }} />
 
-                      {relatedExams.length > 0 && (
-                        <>
-                          <Divider sx={{ my: 1 }} />
-                          <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 'bold', color: 'primary.main' }}>
-                            테스트 상세 결과 ({relatedExams.length}개)
+                        <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 'bold' }}>
+                          출석 기록
+                        </Typography>
+                        <Box sx={{ pl: 1, mb: 2 }}>
+                          <Typography variant="body2">
+                            날짜: <strong>{selectedAttendance.date}</strong><br />
+                            수업 종류: <strong>{selectedAttendance.class_type_display}</strong><br />
+                            내용: <strong>{selectedAttendance.content || '내용 없음'}</strong><br />
+                            지각: <strong>{selectedAttendance.is_late ? '예' : '아니오'}</strong><br />
+                            숙제 이행도: <strong>{selectedAttendance.homework_completion}%</strong><br />
+                            숙제 정답률: <strong>{selectedAttendance.homework_accuracy}%</strong>
                           </Typography>
-                          <Box sx={{ pl: 1 }}>
-                            {relatedExams.map(exam => {
-                              const examAverage = examAverages.find(avg => avg.name === exam.name);
-                              return (
-                                <Box key={exam.id} sx={{ mb: 1, p: 1, backgroundColor: '#f9f9f9', borderRadius: 1, border: '1px solid #eee' }}>
-                                  <Typography variant="body2">
-                                    <strong>- {exam.name}</strong>:{' '}
-                                    {exam.is_unsubmitted
-                                      ? '미제출'
-                                      : (exam.grade ? `${exam.grade} 등급` : `${exam.score}/${exam.max_score}점`)}
-                                    {examAverage && !exam.grade && !exam.is_unsubmitted && (
-                                      <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                                        (반 평균: {Math.round(examAverage.average_score * 10) / 10}점)
+                        </Box>
+
+                        {relatedExams.length > 0 && (
+                          <>
+                            <Divider sx={{ my: 1 }} />
+                            <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 'bold', color: 'primary.main' }}>
+                              테스트 상세 결과 ({relatedExams.length}개)
+                            </Typography>
+                            <Box sx={{ pl: 1 }}>
+                              {relatedExams.map((exam: any, examIndex: number) => {
+                                return (
+                                  <Box key={examIndex} sx={{ mb: 1, p: 1, backgroundColor: '#f9f9f9', borderRadius: 1, border: '1px solid #eee' }}>
+                                    <Typography variant="body2">
+                                      <strong>- {exam.name} ({exam.category_display})</strong>:{' '}
+                                      {exam.is_unsubmitted
+                                        ? '미제출'
+                                        : (exam.grade ? `${exam.grade} 등급` : `${exam.score}/${exam.max_score}점`)}
+                                      {exam.class_average && !exam.grade && !exam.is_unsubmitted && (
+                                        <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                                          ({useSubjectAverage ? '전체' : '반'} 평균: {Math.round(exam.class_average * 10) / 10}점 / 최고: {exam.class_max_score}점)
+                                        </Typography>
+                                      )}
+                                    </Typography>
+                                    {exam.comment && (
+                                      <Typography variant="caption" display="block" sx={{ mt: 0.5, color: 'text.secondary', fontStyle: 'italic' }}>
+                                        (코멘트: {exam.comment})
                                       </Typography>
                                     )}
-                                  </Typography>
-                                  {exam.comment && (
-                                    <Typography variant="caption" display="block" sx={{ mt: 0.5, color: 'text.secondary', fontStyle: 'italic' }}>
-                                      (코멘트: {exam.comment})
-                                    </Typography>
-                                  )}
-                                </Box>
-                              );
-                            })}
-                          </Box>
-                        </>
-                      )}
+                                  </Box>
+                                );
+                              })}
+                            </Box>
+                          </>
+                        )}
 
-                      {relatedExams.length === 0 && (
-                        <>
-                          <Divider sx={{ my: 1 }} />
-                          <Typography variant="body2" color="text.secondary">
-                            관련된 시험 기록이 없습니다.
-                          </Typography>
-                        </>
-                      )}
-                    </Box>
-                  );
-                })}
-              </Box>
+                        {relatedExams.length === 0 && (
+                          <>
+                            <Divider sx={{ my: 1 }} />
+                            <Typography variant="body2" color="text.secondary">
+                              관련된 시험 기록이 없습니다.
+                            </Typography>
+                          </>
+                        )}
+                      </Box>
+                    );
+                  })}
+                </Box>
 
-              <Alert severity="warning" sx={{ mt: 2 }}>
-                위 내용이 학부모님께 전송됩니다. 신중하게 확인 후 전송해주세요.
-              </Alert>
-            </>
+                <Alert severity="warning" sx={{ mt: 2 }}>
+                  위 내용이 학부모님께 전송됩니다. 신중하게 확인 후 전송해주세요.
+                </Alert>
+              </>
+            )
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpenSendDialog(false)} variant="outlined">
+          <Button onClick={() => { setOpenSendDialog(false); setUseSubjectAverage(false); }} variant="outlined" disabled={loading}>
             취소
           </Button>
-          <Button onClick={handleSendKakaoNotification} color="primary" variant="contained">
-            전송
+          <Button 
+            onClick={handleSendKakaoNotification} 
+            color="primary" 
+            variant="contained"
+            disabled={loading || loadingSendData}
+          >
+            {loading ? '전송 중...' : '전송'}
           </Button>
         </DialogActions>
       </Dialog>

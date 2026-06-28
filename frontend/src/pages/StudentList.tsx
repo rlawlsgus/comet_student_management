@@ -98,6 +98,7 @@ const StudentList: React.FC = () => {
   const [openAttendanceDialog, setOpenAttendanceDialog] = useState(false);
   const [openExamDialog, setOpenExamDialog] = useState(false);
   const [openSendDialog, setOpenSendDialog] = useState(false);
+  const [useSubjectAverage, setUseSubjectAverage] = useState<boolean>(false);
   const [openResultDialog, setOpenResultDialog] = useState(false);
   const [sendResult, setSendResult] = useState<{ total: number; success: number; failed: any[] }>({ total: 0, success: 0, failed: [] });
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
@@ -147,6 +148,12 @@ const StudentList: React.FC = () => {
   useEffect(() => {
     sessionStorage.setItem('studentListFilters', JSON.stringify(filters));
   }, [filters]);
+
+  useEffect(() => {
+    if (openSendDialog) {
+      loadSendTargetData();
+    }
+  }, [useSubjectAverage]);
 
   const fetchData = async () => {
     try {
@@ -300,7 +307,7 @@ const StudentList: React.FC = () => {
 
     const { category, name, max_score, grade, comment, is_unsubmitted, attendance } = newExam;
     const score = (category === 'REVIEW' || category === 'SCHOOL' || category === 'MOCK') 
-      ? calculateScore(scoreInput, category === 'MOCK' ? 50 : max_score)
+      ? calculateScore(scoreInput, max_score)
       : 0;
 
     if (!name) {
@@ -321,7 +328,7 @@ const StudentList: React.FC = () => {
       } else if (category === 'ESSAY' || category === 'ORAL') {
         examData = { ...examData, grade: 'F' };
       } else if (category === 'MOCK') {
-        examData = { ...examData, score: 0, max_score: 50 };
+        examData = { ...examData, score: 0, max_score };
       }
     } else {
       if (category === 'REVIEW' || category === 'SCHOOL') {
@@ -333,11 +340,11 @@ const StudentList: React.FC = () => {
       } else if (category === 'ESSAY' || category === 'ORAL') {
         examData = { ...examData, grade, comment };
       } else if (category === 'MOCK') {
-        if (score < 0 || score > 50) {
-          setError('점수는 0에서 50 사이여야 합니다.');
+        if (score < 0 || score > max_score) {
+          setError(`점수는 0에서 ${max_score} 사이여야 합니다.`);
           return;
         }
-        examData = { ...examData, score, max_score: 50 };
+        examData = { ...examData, score, max_score };
       }
     }
 
@@ -440,7 +447,7 @@ const StudentList: React.FC = () => {
       const today = format(new Date(), 'yyyy-MM-dd');
       const studentIds = filteredStudents.map(s => s.id);
       
-      const previewData = await notificationAPI.getBulkNotificationPreview(studentIds, today);
+      const previewData = await notificationAPI.getBulkNotificationPreview(studentIds, today, useSubjectAverage);
 
       if (!previewData || previewData.length === 0) {
         setSnackbar({ open: true, message: '오늘 출석 기록이 있는 학생이 없습니다.', severity: 'info' });
@@ -469,7 +476,7 @@ const StudentList: React.FC = () => {
         return;
       }
 
-      const response = await notificationAPI.sendBulkNotification(studentIds, today);
+      const response = await notificationAPI.sendBulkNotification(studentIds, today, useSubjectAverage);
       
       const successCount = response.success || 0;
       const failedCount = (response.failed_items || []).length;
@@ -506,7 +513,7 @@ const StudentList: React.FC = () => {
 
       if (studentIds.length === 0) return;
 
-      const response = await notificationAPI.sendBulkNotification(studentIds, today);
+      const response = await notificationAPI.sendBulkNotification(studentIds, today, useSubjectAverage);
       
       const newSuccessCount = sendResult.success + (response.success || 0);
       setSendResult({
@@ -656,7 +663,7 @@ const StudentList: React.FC = () => {
                       </IconButton>
                     </Tooltip>
                     <Tooltip title="시험 기록 추가"><IconButton size="small" onClick={() => handleStudentSelectForExam(student)} color="warning"><SchoolIcon /></IconButton></Tooltip>
-                    <Tooltip title="학생 관리"><IconButton size="small" onClick={() => navigate(`/students/${student.id}/management`)} color="default"><NoteIcon /></IconButton></Tooltip>
+                    <Tooltip title="학생 관리"><IconButton size="small" onClick={() => navigate(`/students/${student.id}/management`, { state: { filteredStudentIds: filteredStudents.map(s => s.id) } })} color="default"><NoteIcon /></IconButton></Tooltip>
                     {canEdit && (
                       <>
                         <Tooltip title="수정"><IconButton size="small" onClick={() => handleEdit(student.id)} color="primary"><EditIcon /></IconButton></Tooltip>
@@ -918,6 +925,7 @@ const StudentList: React.FC = () => {
           if (!loading) {
             setOpenSendDialog(false);
             setSendTargets([]);
+            setUseSubjectAverage(false);
           }
         }}
         maxWidth="lg"
@@ -933,6 +941,18 @@ const StudentList: React.FC = () => {
             학생 수: <strong>{sendTargets.length}명</strong><br />
             전송 조건: 오늘({format(new Date(), 'yyyy-MM-dd')}) 출석 기록이 있는 학생
           </Typography>
+          <Box sx={{ mb: 2, display: 'flex', alignItems: 'center' }}>
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={useSubjectAverage}
+                  onChange={(e) => setUseSubjectAverage(e.target.checked)}
+                  color="primary"
+                />
+              }
+              label={<Typography variant="body2">전체 평균으로 보내기 (체크하지 않으면 반 평균으로 계산됩니다)</Typography>}
+            />
+          </Box>
           <Divider sx={{ my: 2 }} />
           <Typography variant="h6" sx={{ mb: 2 }}>전송할 내용 미리보기</Typography>
           <Box sx={{ maxHeight: 400, overflow: 'auto', mb: 2 }}>
@@ -957,13 +977,13 @@ const StudentList: React.FC = () => {
                     {target.exams.map((exam: any, examIndex: number) => (
                       <Box key={examIndex} sx={{ mb: 1, p: 1, backgroundColor: '#f9f9f9', borderRadius: 1, border: '1px solid #eee' }}>
                         <Typography variant="body2">
-                          <strong>- {exam.name}</strong>:{' '}
+                          <strong>- {exam.name} ({exam.category_display})</strong>:{' '}
                           {exam.is_unsubmitted 
                             ? '미제출' 
                             : (exam.grade ? `${exam.grade} 등급` : `${exam.score}/${exam.max_score}점`)}
                           {exam.class_average && !exam.grade && !exam.is_unsubmitted && (
                             <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                              (반 평균: {Math.round(exam.class_average * 10) / 10}점 / 최고: {exam.class_max_score}점)
+                              ({useSubjectAverage ? '전체' : '반'} 평균: {Math.round(exam.class_average * 10) / 10}점 / 최고: {exam.class_max_score}점)
                             </Typography>
                           )}
                         </Typography>
@@ -987,7 +1007,7 @@ const StudentList: React.FC = () => {
           <Alert severity="warning" sx={{ mb: 2 }}>위 내용이 각 학생의 학부모님께 전송됩니다. 신중하게 확인 후 전송해주세요.</Alert>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setOpenSendDialog(false); setSendTargets([]); }} variant="outlined" disabled={loading}>취소</Button>
+          <Button onClick={() => { setOpenSendDialog(false); setSendTargets([]); setUseSubjectAverage(false); }} variant="outlined" disabled={loading}>취소</Button>
           <Button onClick={handleSendKakaoNotification} color="primary" variant="contained" disabled={loading}>
             {loading ? <CircularProgress size={24} /> : '전송'}
           </Button>

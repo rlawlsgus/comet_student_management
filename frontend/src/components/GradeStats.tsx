@@ -7,6 +7,7 @@ interface GradeData {
   average: number;
   highest: number;
   count: number;
+  category_display?: string;
 }
 
 interface GradeStatsProps {
@@ -37,6 +38,7 @@ const GradeStats: React.FC<GradeStatsProps> = ({ data }) => {
           <TableHead>
             <TableRow>
               <TableCell>시험명</TableCell>
+              <TableCell>종류</TableCell>
               <TableCell align="right">만점</TableCell>
               <TableCell align="right">평균</TableCell>
               <TableCell align="right">최고점</TableCell>
@@ -49,6 +51,7 @@ const GradeStats: React.FC<GradeStatsProps> = ({ data }) => {
                 <TableCell component="th" scope="row">
                   {exam.exam_name}
                 </TableCell>
+                <TableCell>{exam.category_display || '-'}</TableCell>
                 <TableCell align="right">{exam.max_score}점</TableCell>
                 <TableCell align="right">{Math.round(exam.average)}점</TableCell>
                 <TableCell align="right">{Math.round(exam.highest)}점</TableCell>

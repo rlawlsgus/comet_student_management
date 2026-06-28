@@ -67,6 +67,10 @@ const UserList: React.FC = () => {
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
   const [notificationLogs, setNotificationLogs] = useState<NotificationLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
+  const [clearLogsDialogOpen, setClearLogsDialogOpen] = useState(false);
+  const [clearingLogs, setClearingLogs] = useState(false);
   
   // 이력 상세 관련
   const [selectedLog, setSelectedLog] = useState<NotificationLog | null>(null);
@@ -110,9 +114,14 @@ const UserList: React.FC = () => {
     setSelectedUser(user);
     setHistoryDialogOpen(true);
     setLoadingLogs(true);
+    setNotificationLogs([]);
+    setPage(1);
+    setHasMore(true);
     try {
-      const logs = await notificationAPI.getNotificationLogs(user.id);
-      setNotificationLogs(logs);
+      const response = await notificationAPI.getNotificationLogs(user.id, 1);
+      const newLogs = response.results || [];
+      setNotificationLogs(newLogs);
+      setHasMore(response.next !== null);
     } catch (err) {
       // 에러 처리 생략
     } finally {
@@ -120,9 +129,57 @@ const UserList: React.FC = () => {
     }
   };
 
+  const loadMoreLogs = async () => {
+    if (!selectedUser || loadingLogs || !hasMore) return;
+    
+    const nextPage = page + 1;
+    try {
+      const response = await notificationAPI.getNotificationLogs(selectedUser.id, nextPage);
+      const newLogs = response.results || [];
+      setNotificationLogs(prev => [...prev, ...newLogs]);
+      setHasMore(response.next !== null);
+      setPage(nextPage);
+    } catch (err) {
+      // 에러 처리 생략
+    }
+  };
+
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const container = e.currentTarget;
+    if (
+      container.scrollHeight - container.scrollTop - container.clientHeight < 50 &&
+      hasMore &&
+      !loadingLogs
+    ) {
+      loadMoreLogs();
+    }
+  };
+
   const handleViewLogDetail = (log: NotificationLog) => {
     setSelectedLog(log);
     setOpenLogDialog(true);
+  };
+
+  const handleClearLogs = async () => {
+    try {
+      setClearingLogs(true);
+      const response = await notificationAPI.clearNotificationLogs();
+      setSnackbar({
+        open: true,
+        message: response.detail || '모든 알림톡 발송 이력이 초기화되었습니다.',
+        severity: 'success'
+      });
+      setNotificationLogs([]);
+    } catch (error: any) {
+      setSnackbar({
+        open: true,
+        message: error.message || '발송 이력 초기화에 실패했습니다.',
+        severity: 'error'
+      });
+    } finally {
+      setClearingLogs(false);
+      setClearLogsDialogOpen(false);
+    }
   };
 
   const confirmDelete = async () => {
@@ -190,19 +247,30 @@ const UserList: React.FC = () => {
 
   return (
     <Container maxWidth="lg" sx={{ mt: 4 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 3 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 3, alignItems: 'center' }}>
         <Typography variant="h5" component="h1">
           회원 목록
         </Typography>
-        {canEdit && (
-          <Button
-            variant="contained"
-            color="primary"
-            onClick={() => navigate('/register')}
-          >
-            회원 등록
-          </Button>
-        )}
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          {currentUser?.role === 'ADMIN' && (
+            <Button
+              variant="outlined"
+              color="error"
+              onClick={() => setClearLogsDialogOpen(true)}
+            >
+              발송 이력 초기화
+            </Button>
+          )}
+          {canEdit && (
+            <Button
+              variant="contained"
+              color="primary"
+              onClick={() => navigate('/register')}
+            >
+              회원 등록
+            </Button>
+          )}
+        </Box>
       </Box>
 
       <TableContainer component={Paper} sx={{ maxHeight: 800 }}>
@@ -288,44 +356,51 @@ const UserList: React.FC = () => {
           {loadingLogs ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress /></Box>
           ) : notificationLogs.length > 0 ? (
-            <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 500 }}>
-              <Table stickyHeader size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>날짜</TableCell>
-                    <TableCell>학생</TableCell>
-                    <TableCell>유형</TableCell>
-                    <TableCell>상태</TableCell>
-                    <TableCell align="center">상세</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {notificationLogs.map((log) => (
-                    <TableRow key={log.id}>
-                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                        {format(new Date(log.created_at), 'yyyy-MM-dd HH:mm')}
-                      </TableCell>
-                      <TableCell>{log.student_name}</TableCell>
-                      <TableCell>
-                        <Chip label={log.type_display} size="small" variant="outlined" />
-                      </TableCell>
-                      <TableCell>
-                        <Chip 
-                          label={log.status === 'SUCCESS' ? '성공' : '실패'} 
-                          size="small" 
-                          color={log.status === 'SUCCESS' ? 'success' : 'error'} 
-                        />
-                      </TableCell>
-                      <TableCell align="center">
-                        <IconButton size="small" onClick={() => handleViewLogDetail(log)}>
-                          <VisibilityIcon fontSize="small" />
-                        </IconButton>
-                      </TableCell>
+            <>
+              <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 500 }} onScroll={handleScroll}>
+                <Table stickyHeader size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>날짜</TableCell>
+                      <TableCell>학생</TableCell>
+                      <TableCell>유형</TableCell>
+                      <TableCell>상태</TableCell>
+                      <TableCell align="center">상세</TableCell>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
+                  </TableHead>
+                  <TableBody>
+                    {notificationLogs.map((log) => (
+                      <TableRow key={log.id}>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                          {format(new Date(log.created_at), 'yyyy-MM-dd HH:mm')}
+                        </TableCell>
+                        <TableCell>{log.student_name}</TableCell>
+                        <TableCell>
+                          <Chip label={log.type_display} size="small" variant="outlined" />
+                        </TableCell>
+                        <TableCell>
+                          <Chip 
+                            label={log.status === 'SUCCESS' ? '성공' : '실패'} 
+                            size="small" 
+                            color={log.status === 'SUCCESS' ? 'success' : 'error'} 
+                          />
+                        </TableCell>
+                        <TableCell align="center">
+                          <IconButton size="small" onClick={() => handleViewLogDetail(log)}>
+                            <VisibilityIcon fontSize="small" />
+                          </IconButton>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+              {hasMore && (
+                <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
+                  <CircularProgress size={20} />
+                </Box>
+              )}
+            </>
           ) : (
             <Box sx={{ p: 4, textAlign: 'center' }}>
               <Typography color="text.secondary">발송 이력이 없습니다.</Typography>
@@ -378,6 +453,28 @@ const UserList: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenLogDialog(false)}>닫기</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 발송 이력 초기화 확인 다이얼로그 */}
+      <Dialog
+        open={clearLogsDialogOpen}
+        onClose={() => !clearingLogs && setClearLogsDialogOpen(false)}
+      >
+        <DialogTitle>알림톡 발송 이력 초기화</DialogTitle>
+        <DialogContent>
+          <Typography>
+            정말로 모든 알림톡 발송 이력을 <strong>영구적으로 삭제</strong>하시겠습니까?<br />
+            이 작업은 되돌릴 수 없으며, 데이터베이스 용량 최적화를 위해 이력이 전부 초기화됩니다.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setClearLogsDialogOpen(false)} disabled={clearingLogs}>
+            취소
+          </Button>
+          <Button onClick={handleClearLogs} color="error" variant="contained" disabled={clearingLogs}>
+            {clearingLogs ? '초기화 중...' : '영구 삭제'}
+          </Button>
         </DialogActions>
       </Dialog>
 
