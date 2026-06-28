@@ -442,57 +442,50 @@ const Profile: React.FC = () => {
               <Button size="small" onClick={() => fetchLogs(1)} disabled={loadingLogs}>새로고침</Button>
             </Box>
             
-            {loadingLogs ? (
-              <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress /></Box>
-            ) : notificationLogs.length > 0 ? (
-              <>
-                <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 600 }} onScroll={handleScroll}>
-                  <Table stickyHeader size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>날짜</TableCell>
-                        <TableCell>학생</TableCell>
-                        <TableCell>유형</TableCell>
-                        <TableCell>상태</TableCell>
-                        <TableCell align="center">상세</TableCell>
+            {notificationLogs.length > 0 ? (
+              <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 600 }} onScroll={handleScroll}>
+                <Table stickyHeader size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>날짜</TableCell>
+                      <TableCell>학생</TableCell>
+                      <TableCell>유형</TableCell>
+                      <TableCell>상태</TableCell>
+                      <TableCell align="center">상세</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {notificationLogs.map((log) => (
+                      <TableRow key={log.id}>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                          {format(new Date(log.created_at), 'yyyy-MM-dd HH:mm')}
+                        </TableCell>
+                        <TableCell>{log.student_name}</TableCell>
+                        <TableCell>
+                          <Chip label={log.type_display} size="small" variant="outlined" />
+                        </TableCell>
+                        <TableCell>
+                          <Chip 
+                            label={log.status === 'SUCCESS' ? '성공' : '실패'} 
+                            size="small" 
+                            color={log.status === 'SUCCESS' ? 'success' : 'error'} 
+                          />
+                        </TableCell>
+                        <TableCell align="center">
+                          <IconButton size="small" onClick={() => handleViewLog(log)}>
+                            <VisibilityIcon fontSize="small" />
+                          </IconButton>
+                        </TableCell>
                       </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {notificationLogs.map((log) => (
-                        <TableRow key={log.id}>
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                            {format(new Date(log.created_at), 'yyyy-MM-dd HH:mm')}
-                          </TableCell>
-                          <TableCell>{log.student_name}</TableCell>
-                          <TableCell>
-                            <Chip label={log.type_display} size="small" variant="outlined" />
-                          </TableCell>
-                          <TableCell>
-                            <Chip 
-                              label={log.status === 'SUCCESS' ? '성공' : '실패'} 
-                              size="small" 
-                              color={log.status === 'SUCCESS' ? 'success' : 'error'} 
-                            />
-                          </TableCell>
-                          <TableCell align="center">
-                            <IconButton size="small" onClick={() => handleViewLog(log)}>
-                              <VisibilityIcon fontSize="small" />
-                            </IconButton>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-                {hasMore && (
-                  <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
-                    <CircularProgress size={20} />
-                  </Box>
-                )}
-              </>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
             ) : (
               <Box sx={{ p: 4, textAlign: 'center' }}>
-                <Typography color="text.secondary">발송 이력이 없습니다.</Typography>
+                <Typography color="text.secondary">
+                  {loadingLogs ? '발송 이력을 불러오는 중...' : '발송 이력이 없습니다.'}
+                </Typography>
               </Box>
             )}
           </Box>
