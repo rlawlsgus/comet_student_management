@@ -197,7 +197,9 @@ const UserEdit: React.FC = () => {
               {currentUser?.role === 'ADMIN' && (
                 <MenuItem value="ADMIN">관리자</MenuItem>
               )}
-              <MenuItem value="TEACHER">선생님</MenuItem>
+              {(currentUser?.role !== 'TEACHER' || user.role === 'TEACHER') && (
+                <MenuItem value="TEACHER">선생님</MenuItem>
+              )}
               <MenuItem value="ASSISTANT">조교</MenuItem>
             </Select>
           </FormControl>
@@ -220,7 +222,15 @@ const UserEdit: React.FC = () => {
               disabled={loading || fetchingSubjects}
             >
               {subjects.map((subject) => (
-                <MenuItem key={subject.id} value={subject.id}>
+                <MenuItem
+                  key={subject.id}
+                  value={subject.id}
+                  // 선생님은 자기 과목만 추가/해제할 수 있다 (다른 과목은 표시만)
+                  disabled={
+                    currentUser?.role === 'TEACHER' &&
+                    !(currentUser?.subjects ?? []).some((s) => s.id === subject.id)
+                  }
+                >
                   {subject.name}
                 </MenuItem>
               ))}

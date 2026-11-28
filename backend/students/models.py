@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.contrib.auth.models import AbstractUser
 from django.utils.translation import gettext_lazy as _
@@ -182,21 +183,21 @@ class Exam(models.Model):
         super().clean()
         if self.category in [self.Category.REVIEW, self.Category.SCHOOL]:
             if self.score is None or self.max_score is None:
-                raise ValueError("점수와 만점은 필수입니다.")
+                raise ValidationError("점수와 만점은 필수입니다.")
             if self.grade is not None:
-                raise ValueError("점수 기반 시험에는 등급을 입력할 수 없습니다.")
+                raise ValidationError("점수 기반 시험에는 등급을 입력할 수 없습니다.")
         elif self.category in [self.Category.ESSAY, self.Category.ORAL]:
             if self.grade is None:
-                raise ValueError("등급은 필수입니다.")
+                raise ValidationError("등급은 필수입니다.")
             if self.score is not None or self.max_score is not None:
-                raise ValueError("등급 기반 시험에는 점수나 만점을 입력할 수 없습니다.")
+                raise ValidationError("등급 기반 시험에는 점수나 만점을 입력할 수 없습니다.")
         elif self.category == self.Category.MOCK:
             if self.score is None:
-                raise ValueError("점수는 필수입니다.")
+                raise ValidationError("점수는 필수입니다.")
             if self.max_score is None:
                 self.max_score = 50
             if self.grade is not None:
-                raise ValueError("모의고사에는 등급을 입력할 수 없습니다.")
+                raise ValidationError("모의고사에는 등급을 입력할 수 없습니다.")
 
     def save(self, *args, **kwargs):
         self.clean()

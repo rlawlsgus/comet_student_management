@@ -1,5 +1,7 @@
-from .auth import LoginView, LogoutView
+from .auth import CsrfView, LoginView, LogoutView
 from .user import UserViewSet
 from .class_student import ClassViewSet, StudentViewSet
 from .record import AttendanceViewSet, ExamViewSet
-from .extra import DashboardView, KakaoNotificationView, SubjectViewSet, NotificationLogViewSet
+from .subject import SubjectViewSet
+from .dashboard import DashboardView
+from .notification import KakaoNotificationView, NotificationLogViewSet

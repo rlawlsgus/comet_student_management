@@ -13,6 +13,7 @@ router.register(r"notification-logs", views.NotificationLogViewSet, basename="no
 
 urlpatterns = [
     path("", include(router.urls)),
+    path("csrf/", views.CsrfView.as_view(), name="csrf"),
     path("login/", views.LoginView.as_view(), name="login"),
     path("logout/", views.LogoutView.as_view(), name="logout"),
     path("dashboard/", views.DashboardView.as_view(), name="dashboard"),

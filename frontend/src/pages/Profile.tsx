@@ -29,9 +29,7 @@ import {
   DialogContent,
   DialogActions,
 } from '@mui/material';
-import {
-  Visibility as VisibilityIcon,
-} from '@mui/icons-material';
+import VisibilityIcon from '@mui/icons-material/Visibility';
 import { useNavigate } from 'react-router-dom';
 import { userAPI, subjectAPI, notificationAPI } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -91,6 +89,7 @@ const Profile: React.FC = () => {
 
   // 조교인지 확인
   const isAssistant = user?.role === 'ASSISTANT';
+  const isAdmin = user?.role === 'ADMIN';
 
   // 컴포넌트 마운트 시 데이터 가져오기
   useEffect(() => {
@@ -199,11 +198,10 @@ const Profile: React.FC = () => {
     }
 
     try {
-      const updateData = {
-        name: profileData.name,
-        role: profileData.role,
-        subjects: profileData.subjects,
-      };
+      // 역할/담당 과목은 관리자만 바꿀 수 있으므로 관리자가 아니면 이름만 보낸다
+      const updateData = isAdmin
+        ? { name: profileData.name, role: profileData.role, subjects: profileData.subjects }
+        : { name: profileData.name };
 
       const updatedProfile = await userAPI.updateProfile(updateData);
       

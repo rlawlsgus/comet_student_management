@@ -1,17 +1,27 @@
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
+from django.http import HttpResponse
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
-from django.db.models import Q
 
-from ..models import User, Class, Student, Exam, SupplementaryRecord
+from .. import access
+from ..models import Class, Exam, Student
 from ..serializers import (
-    ClassSerializer,
-    StudentSerializer,
-    StudentDetailSerializer,
     AttendanceSerializer,
+    ClassSerializer,
     ExamSerializer,
+    StudentDetailSerializer,
+    StudentSerializer,
     SupplementaryRecordSerializer,
 )
+from ..services import student_import
+from ..utils import int_param
+
+
+def _forbidden(message):
+    return Response({"detail": message}, status=status.HTTP_403_FORBIDDEN)
 
 
 class ClassViewSet(viewsets.ModelViewSet):
@@ -20,147 +30,111 @@ class ClassViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        queryset = Class.objects.all()
         user = self.request.user
+        queryset = access.accessible_classes(
+            user,
+            Class.objects.select_related("subject")
+            .prefetch_related("students")
+            .annotate(num_students=Count("students", distinct=True)),
+        )
 
-        if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            # 사용자의 과목에 해당하는 반 또는 "퇴원" 반을 가져옴
-            queryset = queryset.filter(Q(subject__in=user.subjects.all()) | Q(name="퇴원"))
-
-        subject = self.request.query_params.get("subject", None)
+        subject = int_param(self.request, "subject")
         if subject:
-            # 특정 과목 필터링 시에도 "퇴원" 반은 포함될 수 있도록 할지 고민 필요
-            # 일단은 특정 과목 요청 시에는 해당 과목만 보여주되, "퇴원" 반은 예외로 할 수도 있음
-            queryset = queryset.filter(Q(subject=subject) | Q(name="퇴원"))
-        return queryset
+            # 특정 과목 필터링 시에도 "퇴원" 반은 함께 보여준다
+            queryset = queryset.filter(
+                Q(subject_id=subject) | Q(name=access.DISCHARGED_CLASS_NAME)
+            )
+        return queryset.order_by("id")
 
-    def get_permissions(self):
-        if self.action in ["create", "update", "partial_update", "destroy"]:
-            if self.request.user.role == User.Role.ASSISTANT:
-                return [permissions.IsAuthenticated()]
-        return super().get_permissions()
+    def _check_subject_change(self, request, final_name):
+        """선생님은 자기 과목으로만 반을 만들거나 옮길 수 있다."""
+        if not access.is_teacher(request.user) or access.is_admin(request.user):
+            return None
+        subject_id = request.data.get("subject")
+        if not subject_id or final_name == access.DISCHARGED_CLASS_NAME:
+            return None
+        try:
+            subject_id = int(subject_id)
+        except (TypeError, ValueError):
+            return None  # 형식 오류는 serializer 가 400 으로 처리
+        if subject_id not in access.subject_ids(request.user):
+            return _forbidden("자신의 과목의 반만 생성/변경할 수 있습니다.")
+        return None
 
     def create(self, request, *args, **kwargs):
-        if request.user.role == User.Role.ASSISTANT:
-            return Response(
-                {"detail": "조교는 반을 생성할 수 없습니다."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+        if access.is_assistant(request.user):
+            return _forbidden("조교는 반을 생성할 수 없습니다.")
 
         name = request.data.get("name")
-        if name == "퇴원":
-            # "퇴원" 반은 이미 존재할 가능성이 높으므로 체크
-            if Class.objects.filter(name="퇴원").exists():
+        if name == access.DISCHARGED_CLASS_NAME:
+            if Class.objects.filter(name=access.DISCHARGED_CLASS_NAME).exists():
                 return Response(
                     {"detail": '"퇴원" 반은 이미 존재합니다.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            # "퇴원" 반은 누구나 생성 가능 (관리자나 선생님)
-        elif request.user.role == User.Role.TEACHER:
-            subject_id = request.data.get("subject")
-            if subject_id and not request.user.subjects.filter(id=subject_id).exists():
-                return Response(
-                    {"detail": "자신의 과목의 반만 생성할 수 있습니다."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+        else:
+            denied = self._check_subject_change(request, name)
+            if denied:
+                return denied
 
         serializer = self.get_serializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def _update(self, request, partial, *args, **kwargs):
+        if access.is_assistant(request.user):
+            return _forbidden("조교는 반을 수정할 수 없습니다.")
+
+        instance = self.get_object()
+        new_name = request.data.get("name")
+
+        if instance.name == access.DISCHARGED_CLASS_NAME and (
+            (not partial and new_name != access.DISCHARGED_CLASS_NAME)
+            or (partial and new_name and new_name != access.DISCHARGED_CLASS_NAME)
+        ):
+            return Response(
+                {"detail": '"퇴원" 반의 이름은 변경할 수 없습니다.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # "퇴원" 반은 이름으로 구별하므로 다른 반을 "퇴원" 으로 바꾸면 과목 구분이 사라진다
+        if new_name == access.DISCHARGED_CLASS_NAME and instance.name != access.DISCHARGED_CLASS_NAME:
+            return Response(
+                {"detail": '다른 반의 이름을 "퇴원" 으로 바꿀 수 없습니다.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not access.can_manage_class(request.user, instance):
+            return _forbidden("자신의 과목의 반만 수정할 수 있습니다.")
+
+        denied = self._check_subject_change(request, new_name or instance.name)
+        if denied:
+            return denied
+
+        return viewsets.ModelViewSet.update(self, request, *args, partial=partial, **kwargs)
 
     def update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        
-        if request.user.role == User.Role.ASSISTANT:
-            return Response(
-                {"detail": "조교는 반을 수정할 수 없습니다."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if instance.name == "퇴원" and request.data.get("name") != "퇴원":
-             return Response(
-                {"detail": '"퇴원" 반의 이름은 변경할 수 없습니다.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if request.user.role == User.Role.TEACHER:
-            if instance.name != "퇴원" and instance.subject not in request.user.subjects.all():
-                return Response(
-                    {"detail": "자신의 과목의 반만 수정할 수 있습니다."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-            subject_id = request.data.get("subject")
-            if (
-                subject_id
-                and not request.user.subjects.filter(id=subject_id).exists()
-                and request.data.get("name") != "퇴원"
-            ):
-                return Response(
-                    {"detail": "자신의 과목으로만 변경할 수 있습니다."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-        return super().update(request, *args, **kwargs)
+        partial = kwargs.pop("partial", False)
+        return self._update(request, partial, *args, **kwargs)
 
     def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-
-        if request.user.role == User.Role.ASSISTANT:
-            return Response(
-                {"detail": "조교는 반을 수정할 수 없습니다."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if instance.name == "퇴원" and request.data.get("name") and request.data.get("name") != "퇴원":
-             return Response(
-                {"detail": '"퇴원" 반의 이름은 변경할 수 없습니다.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if request.user.role == User.Role.TEACHER:
-            if instance.name != "퇴원" and instance.subject not in request.user.subjects.all():
-                return Response(
-                    {"detail": "자신의 과목의 반만 수정할 수 있습니다."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-            subject_id = request.data.get("subject")
-            if (
-                subject_id
-                and not request.user.subjects.filter(id=subject_id).exists()
-                and (request.data.get("name") or instance.name) != "퇴원"
-            ):
-                return Response(
-                    {"detail": "자신의 과목으로만 변경할 수 있습니다."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-        return super().partial_update(request, *args, **kwargs)
+        return self._update(request, True, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        
-        if instance.name == "퇴원":
+
+        if instance.name == access.DISCHARGED_CLASS_NAME:
             return Response(
                 {"detail": '"퇴원" 반은 삭제할 수 없습니다.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if request.user.role == User.Role.ASSISTANT:
-            return Response(
-                {"detail": "조교는 반을 삭제할 수 없습니다."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+        if access.is_assistant(request.user):
+            return _forbidden("조교는 반을 삭제할 수 없습니다.")
 
-        if request.user.role == User.Role.TEACHER:
-            if instance.subject not in request.user.subjects.all():
-                return Response(
-                    {"detail": "자신의 과목의 반만 삭제할 수 있습니다."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+        if not access.can_manage_class(request.user, instance):
+            return _forbidden("자신의 과목의 반만 삭제할 수 있습니다.")
 
         instance.delete()
         return Response(
@@ -181,161 +155,143 @@ class StudentViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        # 기본적인 prefetch_related 추가 (반 정보)
-        queryset = Student.objects.all().prefetch_related("classes", "classes__subject")
+        # 반 정보는 미리 한 번에 불러온다 (학생마다 반 조회 쿼리 방지)
+        queryset = access.accessible_students(
+            user, Student.objects.prefetch_related("classes", "classes__subject")
+        )
 
-        if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            # 사용자의 과목에 속한 반의 학생이거나, "퇴원" 반 학생이거나, 반이 없는 학생
-            user_subjects = user.subjects.all()
-            queryset = queryset.filter(
-                Q(classes__subject__in=user_subjects) | 
-                Q(classes__name="퇴원") |
-                Q(classes__isnull=True)
-            ).distinct()
-
-        class_id = self.request.query_params.get("class_id", None)
+        class_id = int_param(self.request, "class_id")
         if class_id:
             queryset = queryset.filter(classes__id=class_id)
-        
-        # 중복 제거
-        return queryset.distinct()
 
-    def get_permissions(self):
-        if self.action in ["create", "update", "partial_update", "destroy"]:
-            if self.request.user.role == User.Role.ASSISTANT:
-                return [permissions.IsAuthenticated()]
-        return super().get_permissions()
+        return queryset.distinct().order_by("id")
 
     def create(self, request, *args, **kwargs):
-        if request.user.role == User.Role.ASSISTANT:
-            return Response(
-                {"detail": "조교는 학생을 생성할 수 없습니다."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        serializer = self.get_serializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        if access.is_assistant(request.user):
+            return _forbidden("조교는 학생을 생성할 수 없습니다.")
+        return super().create(request, *args, **kwargs)
 
     def update(self, request, *args, **kwargs):
-        if request.user.role == User.Role.ASSISTANT:
-            return Response(
-                {"detail": "조교는 학생을 수정할 수 없습니다."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
+        if access.is_assistant(request.user):
+            return _forbidden("조교는 학생을 수정할 수 없습니다.")
         return super().update(request, *args, **kwargs)
 
     def partial_update(self, request, *args, **kwargs):
-        if request.user.role == User.Role.ASSISTANT:
-            return Response(
-                {"detail": "조교는 학생을 수정할 수 없습니다."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
+        if access.is_assistant(request.user):
+            return _forbidden("조교는 학생을 수정할 수 없습니다.")
         return super().partial_update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
-        if request.user.role == User.Role.ASSISTANT:
-            return Response(
-                {"detail": "조교는 학생을 삭제할 수 없습니다."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if request.user.role == User.Role.TEACHER:
-            instance = self.get_object()
-            user_subjects = request.user.subjects.all()
-            is_assigned = instance.classes.exists()
-            # 반이 없거나, 자신의 과목 반에 속해있거나, "퇴원" 반에 속해있으면 삭제 가능
-            can_delete = not is_assigned or instance.classes.filter(
-                Q(subject__in=user_subjects) | Q(name="퇴원")
-            ).exists()
-            if not can_delete:
-                return Response(
-                    {"detail": "자신의 과목에 속하지 않은 학생은 삭제할 수 없습니다."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+        if access.is_assistant(request.user):
+            return _forbidden("조교는 학생을 삭제할 수 없습니다.")
 
         instance = self.get_object()
+        if not access.can_delete_student(request.user, instance):
+            return _forbidden(
+                "다른 과목 반에도 다니는 학생은 삭제할 수 없습니다. 자신의 반에서 학생을 빼주세요."
+            )
 
-        if instance.attendance_set.exists():
-            exam_count = Exam.objects.filter(attendance__student=instance).count()
-            Exam.objects.filter(attendance__student=instance).delete()
-
+        with transaction.atomic():
+            exams = Exam.objects.filter(attendance__student=instance)
+            exam_count = exams.count()
             attendance_count = instance.attendance_set.count()
+            exams.delete()
             instance.attendance_set.all().delete()
-
             instance.delete()
 
-            return Response(
-                {
-                    "message": f"학생과 함께 {attendance_count}개의 출석 기록, {exam_count}개의 시험 기록이 성공적으로 삭제되었습니다."
-                },
-                status=status.HTTP_200_OK,
+        if attendance_count:
+            message = (
+                f"학생과 함께 {attendance_count}개의 출석 기록, "
+                f"{exam_count}개의 시험 기록이 성공적으로 삭제되었습니다."
             )
         else:
-            instance.delete()
-            return Response(
-                {"message": "학생이 성공적으로 삭제되었습니다."},
-                status=status.HTTP_200_OK,
-            )
+            message = "학생이 성공적으로 삭제되었습니다."
+        return Response({"message": message}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["get"])
     def attendance_records(self, request, pk=None):
         student = self.get_object()
-        user = request.user
-        
-        attendances = student.attendance_set.all().order_by("-date")
-        if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            user_subjects = user.subjects.all()
-            # 자신의 과목 반 학생이거나 "퇴원" 반 학생이거나 반이 없는 경우 접근 허용
-            if not student.classes.filter(Q(subject__in=user_subjects) | Q(name="퇴원")).exists() and student.classes.exists():
-                return Response(
-                    {"detail": "해당 학생의 출석 기록에 접근할 권한이 없습니다."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-            # 출석 기록 필터링: 자신의 과목 또는 "퇴원" 반 기록
-            attendances = attendances.filter(Q(class_info__subject__in=user_subjects) | Q(class_info__name="퇴원"))
-
+        attendances = access.accessible_attendances(
+            request.user,
+            student.attendance_set.select_related("student", "class_info").order_by("-date"),
+        )
         serializer = AttendanceSerializer(attendances, many=True)
         return Response(serializer.data)
 
     @action(detail=True, methods=["get"])
     def exam_records(self, request, pk=None):
         student = self.get_object()
-        user = request.user
-
-        exams = Exam.objects.filter(attendance__student=student).order_by(
-            "-attendance__date"
+        exams = access.accessible_exams(
+            request.user,
+            Exam.objects.filter(attendance__student=student)
+            .select_related("attendance__student")
+            .order_by("-attendance__date"),
         )
-        if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            user_subjects = user.subjects.all()
-            if not student.classes.filter(Q(subject__in=user_subjects) | Q(name="퇴원")).exists() and student.classes.exists():
-                return Response(
-                    {"detail": "해당 학생의 시험 기록에 접근할 권한이 없습니다."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-            # 시험 기록 필터링: 자신의 과목 또는 "퇴원" 반 기록
-            exams = exams.filter(Q(attendance__class_info__subject__in=user_subjects) | Q(attendance__class_info__name="퇴원"))
-
         serializer = ExamSerializer(exams, many=True)
         return Response(serializer.data)
 
     @action(detail=True, methods=["get"])
     def supplementary_records(self, request, pk=None):
+        # get_object() 가 이미 접근 가능한 학생인지 확인한다 (아니면 404)
         student = self.get_object()
-        user = request.user
-
-        if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            user_subjects = user.subjects.all()
-            if not student.classes.filter(Q(subject__in=user_subjects) | Q(name="퇴원")).exists() and student.classes.exists():
-                return Response(
-                    {"detail": "해당 학생의 보강 안내 기록에 접근할 권한이 없습니다."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
         records = student.supplementary_records.all().order_by("-created_at")
         serializer = SupplementaryRecordSerializer(records, many=True)
         return Response(serializer.data)
+
+    # ------------------------------------------------------------------
+    # 엑셀 일괄 등록
+    # ------------------------------------------------------------------
+    @action(detail=False, methods=["get"], url_path="import-template")
+    def import_template(self, request):
+        """학생 등록 엑셀 양식 (수강반 드롭다운 = 이 사용자가 배정할 수 있는 반)."""
+        if access.is_assistant(request.user):
+            return _forbidden("조교는 학생을 등록할 수 없습니다.")
+        content = student_import.build_template(request.user)
+        response = HttpResponse(
+            content,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = (
+            "attachment; filename=\"student_import_template.xlsx\"; "
+            "filename*=UTF-8''%ED%95%99%EC%83%9D%EB%93%B1%EB%A1%9D_%EC%96%91%EC%8B%9D.xlsx"
+        )
+        response["Cache-Control"] = "no-store"
+        return response
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="import",
+        parser_classes=[MultiPartParser, FormParser],
+    )
+    def import_excel(self, request):
+        """
+        엑셀 업로드. commit 이 참이 아니면 미리보기만 돌려준다.
+        commit=true 이면 오류/건너뜀 행을 빼고 저장한다 (파일을 다시 읽어 최신 상태로 판단).
+        """
+        if access.is_assistant(request.user):
+            return _forbidden("조교는 학생을 등록할 수 없습니다.")
+
+        try:
+            results, summary = student_import.parse_workbook(request.FILES.get("file"), request.user)
+        except student_import.ImportFileError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        commit = str(request.data.get("commit", "")).lower() in ("1", "true", "yes")
+        payload = {"summary": summary, "rows": [r.as_dict() for r in results], "committed": False}
+        if not commit:
+            return Response(payload)
+
+        if summary["create"] + summary["update"] == 0:
+            return Response(
+                {**payload, "detail": "등록할 학생이 없습니다."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        try:
+            saved = student_import.commit(results)
+        except IntegrityError:
+            return Response(
+                {"detail": "그 사이 다른 사람이 같은 학생을 등록했습니다. 다시 업로드해 미리보기를 확인해주세요."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        payload.update(committed=True, saved=saved, rows=[r.as_dict() for r in results])
+        return Response(payload, status=status.HTTP_201_CREATED)

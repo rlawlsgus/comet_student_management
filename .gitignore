@@ -309,3 +309,8 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+# Django file cache (login throttling counters)
+.django_cache/
+
+# 배포 안내 (로컬 전용)
+docs/DEPLOY.md

@@ -41,7 +41,9 @@ import SendIcon from '@mui/icons-material/Send';
 import EventNoteIcon from '@mui/icons-material/EventNote';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import { studentAPI, attendanceAPI, examAPI, notificationAPI } from '../services/api';
+import { studentAPI, attendanceAPI, examAPI, notificationAPI, isAlreadySent, isChangedSincePreview, fingerprintsOf } from '../services/api';
+import MessagePreview from '../components/MessagePreview';
+import AlreadySentChip from '../components/AlreadySentChip';
 import { useAuth } from '../contexts/AuthContext';
 
 interface Student {
@@ -127,7 +129,8 @@ const StudentManagement: React.FC = () => {
   const [openDeleteAttendanceDialog, setOpenDeleteAttendanceDialog] = useState(false);
   const [openDeleteExamDialog, setOpenDeleteExamDialog] = useState(false);
   const [openSendDialog, setOpenSendDialog] = useState(false);
-  const [useSubjectAverage, setUseSubjectAverage] = useState<boolean>(false);
+  const [resendDuplicates, setResendDuplicates] = useState(false);
+const [useSubjectAverage, setUseSubjectAverage] = useState<boolean>(false);
   const [sendTargets, setSendTargets] = useState<any[]>([]);
   const [loadingSendData, setLoadingSendData] = useState(false);
   const [openSupplementaryDialog, setOpenSupplementaryDialog] = useState(false);
@@ -141,7 +144,7 @@ const StudentManagement: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [selectedAttendances, setSelectedAttendances] = useState<number[]>([]);
   const [selectedExams, setSelectedExams] = useState<number[]>([]);
-  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
+  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' | 'info' | 'warning' }>({
     open: false,
     message: '',
     severity: 'success',
@@ -206,23 +209,20 @@ const StudentManagement: React.FC = () => {
       setLoading(true);
       setError('');
 
+      // 학생 상세 응답에 출석/시험 기록이 이미 들어 있으므로 따로 다시 요청하지 않는다
       const [
         studentData,
-        attendanceData,
-        examData,
         averageData,
         supplementaryData,
       ] = await Promise.all([
         studentAPI.getStudent(studentId),
-        studentAPI.getAttendanceRecords(studentId),
-        studentAPI.getExamRecords(studentId),
         examAPI.getExamAverages(studentId),
         studentAPI.getSupplementaryRecords(studentId),
       ]);
 
       setStudent(studentData);
-      setAttendances(attendanceData);
-      setExams(examData);
+      setAttendances(studentData.attendance_records ?? []);
+      setExams(studentData.exam_records ?? []);
       setExamAverages(averageData);
       setSupplementaryRecords(supplementaryData);
     } catch (error) {
@@ -359,11 +359,17 @@ const StudentManagement: React.FC = () => {
     const formattedDate = `${format(supplementaryData.date, 'MM월 dd일')} ${hour}시 ${minute}분`;
 
     try {
-      await notificationAPI.sendSupplementaryNotification(
-        student.id,
-        formattedDate,
-        supplementaryData.content
-      );
+      // 실제로 나갈 문자를 먼저 보여주고 확인받는다
+      const preview = await notificationAPI.previewSupplementaryNotification(student.id, formattedDate, supplementaryData.content);
+      if (!window.confirm(`다음 내용으로 보냅니다.\n\n${preview.message}`)) return;
+      const expected = fingerprintsOf([preview]);
+      try {
+        await notificationAPI.sendSupplementaryNotification(student.id, formattedDate, supplementaryData.content, false, expected);
+      } catch (err: any) {
+        // 같은 내용으로 이미 보낸 적이 있으면 한 번 더 확인
+        if (!isAlreadySent(err) || !window.confirm(`${err.message}\n\n그래도 다시 보낼까요?`)) throw err;
+        await notificationAPI.sendSupplementaryNotification(student.id, formattedDate, supplementaryData.content, true, expected);
+      }
       setSnackbar({ open: true, message: '보강 안내 알림톡이 전송되었습니다.', severity: 'success' });
       setOpenSupplementaryDialog(false);
       setSupplementaryData({
@@ -480,13 +486,18 @@ const StudentManagement: React.FC = () => {
       setError('');
       
       const promises = selectedAttendances.map(attendanceId => 
-        notificationAPI.sendSingleNotification(student.id, attendanceId, useSubjectAverage)
+        notificationAPI.sendSingleNotification(student.id, attendanceId, useSubjectAverage, false, resendDuplicates, fingerprintsOf(sendTargets.filter((t) => t.key === String(attendanceId))))
       );
       
       const results = await Promise.allSettled(promises);
       
       const successfulSends = results.filter(result => result.status === 'fulfilled');
-      const failedSends = results.filter(result => result.status === 'rejected');
+      // 같은 내용으로 이미 보낸 건은 실패가 아니라 "건너뜀"
+      const skippedSends = results.filter(result => result.status === 'rejected' && isAlreadySent(result.reason));
+      const changedSends = results.filter(result => result.status === 'rejected' && isChangedSincePreview(result.reason));
+      const failedSends = results.filter(
+        result => result.status === 'rejected' && !isAlreadySent(result.reason) && !isChangedSincePreview(result.reason)
+      );
   
       let message = '';
       if (successfulSends.length > 0) {
@@ -505,13 +516,21 @@ const StudentManagement: React.FC = () => {
         }
       }
   
+      if (skippedSends.length > 0) {
+        message += `${skippedSends.length}건은 같은 내용으로 이미 보내서 다시 보내지 않았습니다. `;
+      }
+      if (changedSends.length > 0) {
+        message += `${changedSends.length}건은 미리보기 이후 내용이 바뀌어 보내지 않았습니다. 다시 미리보기 후 보내주세요.`;
+      }
+
       setSnackbar({
         open: true,
         message: message || '알림톡 전송이 완료되었습니다.',
-        severity: failedSends.length > 0 ? 'error' : 'success',
+        severity: failedSends.length > 0 ? 'error' : skippedSends.length + changedSends.length > 0 ? 'info' : 'success',
       });
-  
+
       setOpenSendDialog(false);
+      setResendDuplicates(false);
       setUseSubjectAverage(false);
       setSelectedAttendances([]);
       fetchStudentData(student.id);
@@ -1345,6 +1364,17 @@ ${supplementaryData.content || '(내용 입력)'}
                     label={<Typography variant="body2">전체 평균으로 보내기 (체크하지 않으면 반 평균으로 계산됩니다)</Typography>}
                   />
                 </Box>
+                {sendTargets.some((t) => t.already_sent) && (
+                  <Alert severity="warning" sx={{ mb: 2 }}>
+                    {sendTargets.filter((t) => t.already_sent).length}건은 같은 내용으로 이미 보낸 기록이 있어 기본적으로 다시 보내지 않습니다.
+                    <Box sx={{ mt: 1 }}>
+                      <FormControlLabel
+                      control={<Checkbox checked={resendDuplicates} onChange={(e) => setResendDuplicates(e.target.checked)} />}
+                      label={<Typography variant="body2">이미 보낸 건도 다시 보내기</Typography>}
+                    />
+                    </Box>
+                  </Alert>
+                )}
 
                 <Divider sx={{ my: 2 }} />
 
@@ -1355,71 +1385,15 @@ ${supplementaryData.content || '(내용 입력)'}
                 <Box sx={{ maxHeight: 500, overflow: 'auto', mb: 2 }}>
                   {sendTargets.map((target, index) => {
                     const selectedAttendance = target.attendance;
-                    const relatedExams = target.exams;
 
                     return (
                       <Box key={index} sx={{ mb: 3, p: 2, border: '1px solid #e0e0e0', borderRadius: 1 }}>
                         <Typography variant="h6" sx={{ mb: 1, color: 'primary.main' }}>
                           {index + 1}. {selectedAttendance.date} - {selectedAttendance.class_type_display}
+                          <AlreadySentChip info={target.already_sent} />
                         </Typography>
                         
-                        <Divider sx={{ my: 1 }} />
-
-                        <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 'bold' }}>
-                          출석 기록
-                        </Typography>
-                        <Box sx={{ pl: 1, mb: 2 }}>
-                          <Typography variant="body2">
-                            날짜: <strong>{selectedAttendance.date}</strong><br />
-                            수업 종류: <strong>{selectedAttendance.class_type_display}</strong><br />
-                            내용: <strong>{selectedAttendance.content || '내용 없음'}</strong><br />
-                            지각: <strong>{selectedAttendance.is_late ? '예' : '아니오'}</strong><br />
-                            숙제 이행도: <strong>{selectedAttendance.homework_completion}%</strong><br />
-                            숙제 정답률: <strong>{selectedAttendance.homework_accuracy}%</strong>
-                          </Typography>
-                        </Box>
-
-                        {relatedExams.length > 0 && (
-                          <>
-                            <Divider sx={{ my: 1 }} />
-                            <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 'bold', color: 'primary.main' }}>
-                              테스트 상세 결과 ({relatedExams.length}개)
-                            </Typography>
-                            <Box sx={{ pl: 1 }}>
-                              {relatedExams.map((exam: any, examIndex: number) => {
-                                return (
-                                  <Box key={examIndex} sx={{ mb: 1, p: 1, backgroundColor: '#f9f9f9', borderRadius: 1, border: '1px solid #eee' }}>
-                                    <Typography variant="body2">
-                                      <strong>- {exam.name} ({exam.category_display})</strong>:{' '}
-                                      {exam.is_unsubmitted
-                                        ? '미제출'
-                                        : (exam.grade ? `${exam.grade} 등급` : `${exam.score}/${exam.max_score}점`)}
-                                      {exam.class_average && !exam.grade && !exam.is_unsubmitted && (
-                                        <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                                          ({useSubjectAverage ? '전체' : '반'} 평균: {Math.round(exam.class_average * 10) / 10}점 / 최고: {exam.class_max_score}점)
-                                        </Typography>
-                                      )}
-                                    </Typography>
-                                    {exam.comment && (
-                                      <Typography variant="caption" display="block" sx={{ mt: 0.5, color: 'text.secondary', fontStyle: 'italic' }}>
-                                        (코멘트: {exam.comment})
-                                      </Typography>
-                                    )}
-                                  </Box>
-                                );
-                              })}
-                            </Box>
-                          </>
-                        )}
-
-                        {relatedExams.length === 0 && (
-                          <>
-                            <Divider sx={{ my: 1 }} />
-                            <Typography variant="body2" color="text.secondary">
-                              관련된 시험 기록이 없습니다.
-                            </Typography>
-                          </>
-                        )}
+                        <MessagePreview text={target.message} />
                       </Box>
                     );
                   })}

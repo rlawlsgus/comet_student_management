@@ -1,14 +1,42 @@
 import random
 from datetime import date, time, timedelta
-from django.core.management.base import BaseCommand
-from django.db import transaction
-from students.models import User, Class, Student, Attendance, Exam
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+from django.db import connection, transaction
+from students.models import User, Class, Student, Attendance, Exam, Subject
+
 
 class Command(BaseCommand):
-    help = "Generates test data for the student management system."
+    help = (
+        "Generates test data for the student management system. "
+        "DELETES existing data, so it only runs on a local DEBUG sqlite database."
+    )
 
-    @transaction.atomic
-    def handle(self, *args, **kwargs):
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--yes-delete-everything",
+            action="store_true",
+            help="Required confirmation flag: existing data will be deleted.",
+        )
+
+    def _assert_safe_database(self, options):
+        # 운영 DB 에서 실수로 실행하면 전체 데이터가 삭제되고 admin/password 계정이 생기므로 막는다.
+        if not settings.DEBUG or connection.vendor != "sqlite":
+            raise CommandError(
+                "create_test_data 는 DEBUG=True + 로컬 sqlite DB 에서만 실행할 수 있습니다. "
+                f"(현재 DEBUG={settings.DEBUG}, DB={connection.vendor})"
+            )
+        if not options.get("yes_delete_everything"):
+            raise CommandError(
+                "기존 데이터를 모두 삭제합니다. 계속하려면 --yes-delete-everything 옵션을 붙이세요."
+            )
+
+    def handle(self, *args, **options):
+        self._assert_safe_database(options)
+        with transaction.atomic():
+            self._generate()
+
+    def _generate(self):
         self.stdout.write("Deleting old data...")
         self._clean_db()
 
