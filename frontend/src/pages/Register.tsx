@@ -42,9 +42,16 @@ const Register: React.FC = () => {
     password: '',
     confirmPassword: '',
     name: '',
-    role: 'TEACHER',
+    // 선생님은 조교 계정만 만들 수 있다
+    role: currentUser?.role === 'TEACHER' ? 'ASSISTANT' : 'TEACHER',
     subjects: [],
   });
+  const isTeacher = currentUser?.role === 'TEACHER';
+  const ownSubjectIds = (currentUser?.subjects ?? []).map((s) => s.id);
+  // 선생님은 자기 과목만 부여할 수 있다
+  const selectableSubjects = isTeacher
+    ? subjects.filter((s) => ownSubjectIds.includes(s.id))
+    : subjects;
   const [error, setError] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [fetchingSubjects, setFetchingSubjects] = useState(true);
@@ -184,7 +191,7 @@ const Register: React.FC = () => {
               {currentUser?.role === 'ADMIN' && (
                 <MenuItem value="ADMIN">관리자</MenuItem>
               )}
-              <MenuItem value="TEACHER">선생님</MenuItem>
+              {!isTeacher && <MenuItem value="TEACHER">선생님</MenuItem>}
               <MenuItem value="ASSISTANT">조교</MenuItem>
             </Select>
           </FormControl>
@@ -206,12 +213,12 @@ const Register: React.FC = () => {
               )}
               disabled={loading || fetchingSubjects}
             >
-              {subjects.map((subject) => (
+              {selectableSubjects.map((subject) => (
                 <MenuItem key={subject.id} value={subject.id}>
                   {subject.name}
                 </MenuItem>
               ))}
-              {subjects.length === 0 && !fetchingSubjects && (
+              {selectableSubjects.length === 0 && !fetchingSubjects && (
                 <MenuItem disabled>등록된 과목이 없습니다</MenuItem>
               )}
             </Select>

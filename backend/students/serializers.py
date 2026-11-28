@@ -1,6 +1,32 @@
-from rest_framework import serializers
 from django.contrib.auth import authenticate
-from .models import SupplementaryRecord, User, Class, Student, Attendance, Exam, Subject, NotificationLog
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from rest_framework import serializers
+
+from . import access
+from .models import (
+    Attendance,
+    Class,
+    Exam,
+    NotificationLog,
+    Student,
+    Subject,
+    SupplementaryRecord,
+    User,
+)
+
+
+def _request_user(serializer):
+    request = serializer.context.get("request")
+    return getattr(request, "user", None) if request else None
+
+
+def check_password_strength(password, user=None):
+    """Django 기본 비밀번호 규칙(8자 이상, 흔한 비밀번호/숫자만/아이디와 비슷한 비밀번호 금지)."""
+    try:
+        validate_password(password, user=user)
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError(list(exc.messages))
 
 
 class NotificationLogSerializer(serializers.ModelSerializer):
@@ -52,6 +78,22 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "date_joined"]
 
 
+def _validate_person_name(value):
+    if not value or not value.strip():
+        raise serializers.ValidationError("이름은 필수 입력 항목입니다.")
+    if len(value.strip()) < 2:
+        raise serializers.ValidationError("이름은 최소 2자 이상이어야 합니다.")
+    if len(value.strip()) > 50:
+        raise serializers.ValidationError("이름은 최대 50자까지 입력 가능합니다.")
+    return value.strip()
+
+
+def _validate_role(value):
+    if value not in User.Role.values:
+        raise serializers.ValidationError("유효하지 않은 역할입니다.")
+    return value
+
+
 class UserCreateSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True)
     confirm_password = serializers.CharField(write_only=True)
@@ -81,45 +123,30 @@ class UserCreateSerializer(serializers.ModelSerializer):
         if len(value.strip()) > 30:
             raise serializers.ValidationError("아이디는 최대 30자까지 입력 가능합니다.")
 
-        # 아이디 중복 확인
         if User.objects.filter(username=value.strip()).exists():
             raise serializers.ValidationError("이미 사용 중인 아이디입니다.")
 
         return value.strip()
 
     def validate_password(self, value):
-        """비밀번호 검증"""
         if not value:
             raise serializers.ValidationError("비밀번호는 필수 입력 항목입니다.")
-
-        if len(value) < 8:
-            raise serializers.ValidationError("비밀번호는 최소 8자 이상이어야 합니다.")
-
         return value
 
     def validate_name(self, value):
-        """이름 검증"""
-        if not value or not value.strip():
-            raise serializers.ValidationError("이름은 필수 입력 항목입니다.")
-
-        if len(value.strip()) < 2:
-            raise serializers.ValidationError("이름은 최소 2자 이상이어야 합니다.")
-
-        if len(value.strip()) > 50:
-            raise serializers.ValidationError("이름은 최대 50자까지 입력 가능합니다.")
-
-        return value.strip()
+        return _validate_person_name(value)
 
     def validate_role(self, value):
-        """역할 검증"""
-        valid_roles = ["ADMIN", "TEACHER", "ASSISTANT"]
-        if value not in valid_roles:
-            raise serializers.ValidationError("유효하지 않은 역할입니다.")
-        return value
+        return _validate_role(value)
 
     def validate(self, attrs):
         if attrs["password"] != attrs["confirm_password"]:
             raise serializers.ValidationError("비밀번호가 일치하지 않습니다.")
+        candidate = User(username=attrs.get("username", ""), name=attrs.get("name", ""))
+        try:
+            check_password_strength(attrs["password"], user=candidate)
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({"password": exc.detail})
         return attrs
 
     def create(self, validated_data):
@@ -140,24 +167,21 @@ class UserUpdateSerializer(serializers.ModelSerializer):
         fields = ["name", "role", "subjects"]
 
     def validate_name(self, value):
-        """이름 검증"""
-        if not value or not value.strip():
-            raise serializers.ValidationError("이름은 필수 입력 항목입니다.")
-
-        if len(value.strip()) < 2:
-            raise serializers.ValidationError("이름은 최소 2자 이상이어야 합니다.")
-
-        if len(value.strip()) > 50:
-            raise serializers.ValidationError("이름은 최대 50자까지 입력 가능합니다.")
-
-        return value.strip()
+        return _validate_person_name(value)
 
     def validate_role(self, value):
-        """역할 검증"""
-        valid_roles = ["ADMIN", "TEACHER", "ASSISTANT"]
-        if value not in valid_roles:
-            raise serializers.ValidationError("유효하지 않은 역할입니다.")
-        return value
+        return _validate_role(value)
+
+
+class ProfileUpdateSerializer(serializers.ModelSerializer):
+    """관리자가 아닌 사용자가 자기 프로필에서 바꿀 수 있는 항목(이름만)."""
+
+    class Meta:
+        model = User
+        fields = ["name"]
+
+    def validate_name(self, value):
+        return _validate_person_name(value)
 
 
 class LoginSerializer(serializers.Serializer):
@@ -169,7 +193,9 @@ class LoginSerializer(serializers.Serializer):
         password = attrs.get("password")
 
         if username and password:
-            user = authenticate(username=username, password=password)
+            user = authenticate(
+                request=self.context.get("request"), username=username, password=password
+            )
             if not user:
                 raise serializers.ValidationError(
                     "아이디 또는 비밀번호가 올바르지 않습니다."
@@ -210,6 +236,10 @@ class ClassSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def get_student_count(self, obj):
+        # 목록 조회 시 뷰에서 annotate 한 값 사용 (반마다 COUNT 쿼리 방지)
+        annotated = getattr(obj, "num_students", None)
+        if annotated is not None:
+            return annotated
         return obj.students.count()
 
     def validate_name(self, value):
@@ -230,7 +260,7 @@ class ClassSerializer(serializers.ModelSerializer):
     def validate_subject(self, value):
         """과목 검증"""
         # "퇴원" 반일 경우 null 허용
-        if self.initial_data.get("name") == "퇴원":
+        if self.initial_data.get("name") == access.DISCHARGED_CLASS_NAME:
             return value
 
         if value is None:
@@ -239,31 +269,35 @@ class ClassSerializer(serializers.ModelSerializer):
 
     def validate_day_of_week(self, value):
         """요일 검증"""
-        # "퇴원" 반일 경우 null 허용
-        if self.initial_data.get("name") == "퇴원":
+        if self.initial_data.get("name") == access.DISCHARGED_CLASS_NAME:
             return value
 
-        valid_days = [
-            "MONDAY",
-            "TUESDAY",
-            "WEDNESDAY",
-            "THURSDAY",
-            "FRIDAY",
-            "SATURDAY",
-            "SUNDAY",
-        ]
-        if value not in valid_days:
+        if value not in Class.DayOfWeek.values:
             raise serializers.ValidationError("유효하지 않은 요일입니다.")
         return value
 
     def validate_start_time(self, value):
         """시작 시간 검증"""
-        # "퇴원" 반일 경우 null 허용
-        if self.initial_data.get("name") == "퇴원":
+        if self.initial_data.get("name") == access.DISCHARGED_CLASS_NAME:
             return value
 
         if not value:
             raise serializers.ValidationError("시작 시간은 필수 입력 항목입니다.")
+        return value
+
+    def validate_students(self, value):
+        """선생님은 자신이 볼 수 있는 학생만 반에 새로 넣을 수 있다."""
+        user = _request_user(self)
+        if user is None or not access.is_subject_scoped(user):
+            return value
+        existing = set(self.instance.students.values_list("id", flat=True)) if self.instance else set()
+        added = {s.id for s in value} - existing
+        if added:
+            allowed = set(
+                access.accessible_students(user).filter(id__in=added).values_list("id", flat=True)
+            )
+            if added - allowed:
+                raise serializers.ValidationError("접근 권한이 없는 학생이 포함되어 있습니다.")
         return value
 
     def validate(self, attrs):
@@ -273,13 +307,19 @@ class ClassSerializer(serializers.ModelSerializer):
         day_of_week = attrs.get("day_of_week")
         start_time = attrs.get("start_time")
 
-        if name == "퇴원":
+        if name == access.DISCHARGED_CLASS_NAME:
             # "퇴원" 반은 중복 검사 생략 (이미 create 뷰에서 처리함)
             return attrs
 
+        # subject 를 아예 빼고 보내도 과목 없는 반이 만들어지지 않게 (최종 값 기준으로 검사)
+        instance = getattr(self, "instance", None)
+        final_name = name if name is not None else getattr(instance, "name", None)
+        final_subject = attrs["subject"] if "subject" in attrs else getattr(instance, "subject", None)
+        if final_name != access.DISCHARGED_CLASS_NAME and final_subject is None:
+            raise serializers.ValidationError({"subject": "과목은 필수 입력 항목입니다."})
+
         # 같은 과목, 같은 요일, 같은 시간에 중복된 반이 있는지 확인
         if all([name, subject, day_of_week, start_time]):
-            # 수정 시에는 자기 자신을 제외하고 중복 확인
             instance = getattr(self, "instance", None)
             queryset = Class.objects.filter(
                 subject=subject, day_of_week=day_of_week, start_time=start_time
@@ -294,6 +334,16 @@ class ClassSerializer(serializers.ModelSerializer):
                 )
 
         return attrs
+
+
+def _mask_student_phones(ret, user):
+    """조교(ASSISTANT)에게는 전화번호를 가려서 보낸다 (개인정보 보호)."""
+    if user is not None and access.is_assistant(user):
+        if "parent_phone" in ret:
+            ret["parent_phone"] = access.mask_phone(ret["parent_phone"])
+        if ret.get("student_phone"):
+            ret["student_phone"] = access.mask_phone(ret["student_phone"])
+    return ret
 
 
 class StudentSerializer(serializers.ModelSerializer):
@@ -317,29 +367,38 @@ class StudentSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         ret = super().to_representation(instance)
-        request = self.context.get("request")
-        user = request.user if request else None
+        user = _request_user(self)
+        _mask_student_phones(ret, user)
 
-        if user:
-            # 조교(ASSISTANT)인 경우 전화번호 마스킹 처리 (개인정보 보호)
-            if user.role == User.Role.ASSISTANT:
-                mask = "010-****-****"
-                if "parent_phone" in ret:
-                    ret["parent_phone"] = mask
-                if "student_phone" in ret and ret["student_phone"]:
-                    ret["student_phone"] = mask
-
-            # 선생님이나 조교인 경우 접근 가능한 반만 필터링
-            if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-                # prefetch_related("classes")를 통해 이미 로드된 데이터 사용
-                user_subjects = list(user.subjects.all())
-                
-                filtered_class_ids = [
-                    c.id for c in instance.classes.all()
-                    if c.name == "퇴원" or (c.subject in user_subjects)
-                ]
-                ret["classes"] = filtered_class_ids
+        # 선생님이나 조교인 경우 접근 가능한 반만 보여준다.
+        # (subject_ids 는 요청당 한 번만 조회, 반 목록은 뷰에서 prefetch)
+        if user is not None and access.is_subject_scoped(user):
+            ret["classes"] = [
+                c.id for c in instance.classes.all() if access.can_access_class(user, c)
+            ]
         return ret
+
+    def validate_classes(self, value):
+        """선생님/조교는 자기 과목 반(또는 퇴원 반)에만 학생을 넣을 수 있다."""
+        user = _request_user(self)
+        if user is not None and access.is_subject_scoped(user):
+            denied = [c for c in value if not access.can_access_class(user, c)]
+            if denied:
+                raise serializers.ValidationError("자신의 과목 반에만 학생을 배정할 수 있습니다.")
+        return value
+
+    def update(self, instance, validated_data):
+        # 화면에는 내 과목 반만 보이므로, 그대로 저장하면 다른 과목 반 소속이 지워진다.
+        # → 내가 볼 수 없는 기존 반은 유지한 채로 합쳐서 저장.
+        classes = validated_data.get("classes")
+        user = _request_user(self)
+        if classes is not None and user is not None:
+            hidden_ids = access.inaccessible_class_ids(user, instance)
+            if hidden_ids:
+                validated_data["classes"] = list(classes) + list(
+                    Class.objects.filter(id__in=hidden_ids)
+                )
+        return super().update(instance, validated_data)
 
     def validate_name(self, value):
         """학생 이름 검증"""
@@ -356,37 +415,26 @@ class StudentSerializer(serializers.ModelSerializer):
 
         return value.strip()
 
-    def validate_parent_phone(self, value):
-        """부모님 전화번호 검증"""
-        if not value or not value.strip():
-            raise serializers.ValidationError("부모님 전화번호는 필수 입력 항목입니다.")
-
-        # 숫자만 추출
+    @staticmethod
+    def _normalize_phone(value):
         digits = "".join(filter(str.isdigit, value))
-
         if not digits.startswith("010") or len(digits) != 11:
             raise serializers.ValidationError(
                 "올바른 휴대전화 번호 형식이 아닙니다. (예: 010-0000-0000)"
             )
-
-        # 표준 형식으로 변환하여 저장
         return f"{digits[:3]}-{digits[3:7]}-{digits[7:]}"
+
+    def validate_parent_phone(self, value):
+        """부모님 전화번호 검증"""
+        if not value or not value.strip():
+            raise serializers.ValidationError("부모님 전화번호는 필수 입력 항목입니다.")
+        return self._normalize_phone(value)
 
     def validate_student_phone(self, value):
         """학생 전화번호 검증 (선택사항)"""
         if not value or not value.strip():
             return ""
-
-        # 숫자만 추출
-        digits = "".join(filter(str.isdigit, value))
-
-        if not digits.startswith("010") or len(digits) != 11:
-            raise serializers.ValidationError(
-                "올바른 휴대전화 번호 형식이 아닙니다. (예: 010-0000-0000)"
-            )
-
-        # 표준 형식으로 변환하여 저장
-        return f"{digits[:3]}-{digits[3:7]}-{digits[7:]}"
+        return self._normalize_phone(value)
 
     def validate(self, attrs):
         """전체 데이터 검증 (중복 등록 방지)"""
@@ -394,7 +442,6 @@ class StudentSerializer(serializers.ModelSerializer):
         parent_phone = attrs.get("parent_phone")
 
         if name and parent_phone:
-            # 수정 시에는 자기 자신을 제외하고 중복 확인
             instance = getattr(self, "instance", None)
             queryset = Student.objects.filter(name=name, parent_phone=parent_phone)
 
@@ -437,13 +484,27 @@ class AttendanceSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def get_class_type_display(self, obj):
-        class_types = {
-            "REGULAR": "정규",
-            "MAKEUP": "대체",
-            "EXTRA": "보강",
-            "ADDITIONAL": "추가",
-        }
-        return class_types.get(obj.class_type, obj.class_type)
+        return obj.get_class_type_display()
+
+    def validate(self, attrs):
+        """선생님/조교: 반은 필수이고 자기 과목(또는 퇴원) 반이어야 하며, 학생도 접근 가능한 학생이어야 한다."""
+        user = _request_user(self)
+        if user is None or not access.is_subject_scoped(user):
+            return attrs
+
+        instance = getattr(self, "instance", None)
+        class_info = attrs["class_info"] if "class_info" in attrs else getattr(instance, "class_info", None)
+        student = attrs["student"] if "student" in attrs else getattr(instance, "student", None)
+
+        if class_info is None:
+            raise serializers.ValidationError({"class_info": "반을 선택해주세요."})
+        if not access.can_access_class(user, class_info):
+            raise serializers.ValidationError(
+                {"class_info": "자신의 과목의 반에 대한 출석 기록만 작성할 수 있습니다."}
+            )
+        if student is not None and not access.can_access_student(user, student):
+            raise serializers.ValidationError({"student": "접근 권한이 없는 학생입니다."})
+        return attrs
 
 
 class SupplementaryRecordSerializer(serializers.ModelSerializer):
@@ -462,7 +523,7 @@ class ExamSerializer(serializers.ModelSerializer):
         source="get_category_display", read_only=True
     )
     class_info = serializers.IntegerField(
-        source="attendance.class_info.id", read_only=True, allow_null=True
+        source="attendance.class_info_id", read_only=True, allow_null=True
     )
 
     class Meta:
@@ -486,11 +547,31 @@ class ExamSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
+    def validate_attendance(self, value):
+        user = _request_user(self)
+        if user is not None and access.is_subject_scoped(user):
+            if not access.can_access_attendance(user, value):
+                raise serializers.ValidationError(
+                    "자신의 과목의 학생의 시험 기록만 작성할 수 있습니다."
+                )
+        return value
+
     def validate(self, data):
-        category = data.get("category")
-        score = data.get("score")
-        max_score = data.get("max_score")
-        grade = data.get("grade")
+        # 부분 수정(PATCH)일 때는 기존 값과 합쳐서 검사한다
+        # (예전에는 PATCH 로 점수만 바꿔도 모델 검사에서 500 오류가 날 수 있었음)
+        instance = getattr(self, "instance", None)
+
+        def current(field, default=None):
+            if field in data:
+                return data[field]
+            if instance is not None:
+                return getattr(instance, field)
+            return default
+
+        category = current("category", Exam.Category.REVIEW)
+        score = current("score")
+        max_score = current("max_score")
+        grade = current("grade")
 
         if category in [Exam.Category.REVIEW, Exam.Category.SCHOOL]:
             if score is None or max_score is None:
@@ -509,7 +590,9 @@ class ExamSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     "서술/구술 테스트에는 등급이 필요합니다."
                 )
-            if score is not None or max_score is not None:
+            if ("score" in data and score is not None) or (
+                "max_score" in data and max_score is not None
+            ):
                 raise serializers.ValidationError(
                     "등급 기반 시험에는 점수나 만점을 입력할 수 없습니다."
                 )
@@ -524,9 +607,9 @@ class ExamSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     "모의고사에는 등급을 입력할 수 없습니다."
                 )
-            if "max_score" not in data or not data["max_score"]:
-                data["max_score"] = 50
-            if score > data["max_score"]:
+            if not max_score:
+                data["max_score"] = max_score = 50
+            if score > max_score:
                 raise serializers.ValidationError("점수는 만점을 초과할 수 없습니다.")
 
         return data
@@ -547,62 +630,31 @@ class StudentDetailSerializer(StudentSerializer):
         fields = StudentSerializer.Meta.fields + ["attendance_records", "exam_records"]
 
     def get_attendance_records(self, obj):
-        request = self.context.get("request")
-        user = request.user if request else None
-
-        attendances = obj.attendance_set.all().order_by("-date")
-        if user and user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            attendances = attendances.filter(
-                class_info__subject__in=user.subjects.all()
-            )
-
+        user = _request_user(self)
+        attendances = obj.attendance_set.select_related("student", "class_info").order_by("-date")
+        if user is not None:
+            attendances = access.accessible_attendances(user, attendances)
         return AttendanceSerializer(attendances, many=True, context=self.context).data
 
     def get_exam_records(self, obj):
-        request = self.context.get("request")
-        user = request.user if request else None
-
-        exams = Exam.objects.filter(attendance__student=obj).order_by(
-            "-attendance__date"
+        user = _request_user(self)
+        exams = (
+            Exam.objects.filter(attendance__student=obj)
+            .select_related("attendance__student")
+            .order_by("-attendance__date")
         )
-        if user and user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-            exams = exams.filter(
-                attendance__class_info__subject__in=user.subjects.all()
-            )
-
+        if user is not None:
+            exams = access.accessible_exams(user, exams)
         return ExamSerializer(exams, many=True, context=self.context).data
 
     def to_representation(self, instance):
-        # Call the grandparent's to_representation to avoid parent's logic
+        # StudentSerializer 의 classes(ID 목록) 처리 대신 반 상세 정보로 내려준다.
         ret = super(StudentSerializer, self).to_representation(instance)
+        user = _request_user(self)
+        _mask_student_phones(ret, user)
 
-        request = self.context.get("request")
-        user = request.user if request else None
-
-        if user:
-            # 조교(ASSISTANT)인 경우 전화번호 마스킹 처리 (개인정보 보호)
-            if user.role == User.Role.ASSISTANT:
-                mask = "010-****-****"
-                if "parent_phone" in ret:
-                    ret["parent_phone"] = mask
-                if "student_phone" in ret and ret["student_phone"]:
-                    ret["student_phone"] = mask
-
-            # 선생님이나 조교인 경우 접근 가능한 반만 필터링
-            if user.role in [User.Role.TEACHER, User.Role.ASSISTANT]:
-                from django.db.models import Q
-
-                classes_queryset = instance.classes.filter(
-                    Q(subject__in=user.subjects.all()) | Q(name="퇴원")
-                )
-            else:
-                classes_queryset = instance.classes.all()
-        else:
-            classes_queryset = instance.classes.all()
-
-        # Serialize the filtered classes and assign to the 'classes' field
-        ret["classes"] = ClassForStudentDetailSerializer(
-            classes_queryset, many=True
-        ).data
-
+        classes = instance.classes.all()
+        if user is not None and access.is_subject_scoped(user):
+            classes = [c for c in classes if access.can_access_class(user, c)]
+        ret["classes"] = ClassForStudentDetailSerializer(classes, many=True).data
         return ret

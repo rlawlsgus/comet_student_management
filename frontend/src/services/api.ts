@@ -1,5 +1,29 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
+// 서버 오류 응답 (상태 코드와 응답 본문을 함께 담는다)
+export class ApiError extends Error {
+  status: number;
+  data: any;
+  constructor(message: string, status: number, data: any) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.data = data;
+  }
+}
+
+// 알림톡: 같은 내용으로 이미 보낸 경우(409 ALREADY_SENT)
+export const isAlreadySent = (err: any) =>
+  err instanceof ApiError && err.status === 409 && err.data?.code === "ALREADY_SENT";
+
+// 알림톡: 미리보기 이후 내용이 바뀜(409 CHANGED)
+export const isChangedSincePreview = (err: any) =>
+  err instanceof ApiError && err.status === 409 && err.data?.code === "CHANGED";
+
+// 미리보기 목록 → {key: fingerprint}
+export const fingerprintsOf = (items: any[]) =>
+  Object.fromEntries((items || []).filter((t) => t?.key && t?.fingerprint).map((t) => [t.key, t.fingerprint]));
+
 // 진행 중인 요청을 추적하는 캐시
 const pendingRequests = new Map<string, Promise<any>>();
 
@@ -39,13 +63,14 @@ const apiCall = async (endpoint: string, options: RequestInit = {}) => {
   }
 
   const config: RequestInit = {
+    ...options,
+    // options.headers 가 있어도 기본 헤더(CSRF 토큰 등)가 사라지지 않게 합친다
     headers: {
       "Content-Type": "application/json",
       ...(csrfToken && { "X-CSRFToken": csrfToken }),
-      ...options.headers,
+      ...(options.headers as Record<string, string> | undefined),
     },
     credentials: "include", // 쿠키 포함
-    ...options,
   };
 
   const requestPromise = (async () => {
@@ -90,7 +115,7 @@ const apiCall = async (endpoint: string, options: RequestInit = {}) => {
           }
         }
 
-        throw new Error(errorMessage);
+        throw new ApiError(errorMessage, response.status, errorData);
       }
 
       // DELETE 요청이나 응답 본문이 없는 경우 빈 객체 반환
@@ -122,9 +147,30 @@ const apiCall = async (endpoint: string, options: RequestInit = {}) => {
   return requestPromise;
 };
 
+const rawRequest = async (endpoint: string, options: RequestInit = {}) => {
+  const csrfToken = getCSRFToken();
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    ...options,
+    headers: {
+      ...(csrfToken && { "X-CSRFToken": csrfToken }),
+      ...(options.headers as Record<string, string> | undefined),
+    },
+    credentials: "include",
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new ApiError(data.detail || `서버 오류가 발생했습니다. (상태 코드: ${response.status})`, response.status, data);
+  }
+  return response;
+};
+
 // 인증 관련 API
 export const authAPI = {
   login: async (username: string, password: string) => {
+    // 로그인 요청에도 CSRF 토큰이 필요하므로 먼저 csrftoken 쿠키를 받아 둔다
+    if (!getCSRFToken()) {
+      await fetch(`${API_BASE_URL}/csrf/`, { credentials: "include" });
+    }
     return apiCall("/login/", {
       method: "POST",
       body: JSON.stringify({ username, password }),
@@ -250,6 +296,29 @@ export const studentAPI = {
     });
   },
 
+  // 학생 일괄 등록 엑셀 양식 내려받기
+  downloadImportTemplate: async () => {
+    const response = await rawRequest("/students/import-template/");
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "학생등록_양식.xlsx";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  // 엑셀 업로드 (commit=false 면 미리보기만)
+  importStudents: async (file: File, commit: boolean) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (commit) form.append("commit", "true");
+    const response = await rawRequest("/students/import/", { method: "POST", body: form });
+    return response.json();
+  },
+
   getAttendanceRecords: async (studentId: number) => {
     return apiCall(`/students/${studentId}/attendance_records/`);
   },
@@ -280,6 +349,14 @@ export const attendanceAPI = {
       ? `/attendances/?${queryString}`
       : "/attendances/";
     return apiCall(endpoint);
+  },
+
+  // 출석·시험 일괄 입력 (dry_run=true 면 미리보기)
+  bulkRecord: async (payload: any) => {
+    return apiCall("/attendances/bulk/", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
 
   getAttendance: async (id: number) => {
@@ -407,7 +484,7 @@ export const dashboardAPI = {
 // 알림톡 전송 관련 API
 export const notificationAPI = {
   // 개별 알림톡 전송
-  sendSingleNotification: async (studentId: number, attendanceId: number, useSubjectAverage?: boolean, preview?: boolean) => {
+  sendSingleNotification: async (studentId: number, attendanceId: number, useSubjectAverage?: boolean, preview?: boolean, resend?: boolean, expectedFingerprints?: Record<string, string>) => {
     return apiCall("/notifications/", {
       method: "POST",
       body: JSON.stringify({
@@ -416,6 +493,9 @@ export const notificationAPI = {
         attendance_id: attendanceId,
         use_subject_average: useSubjectAverage,
         preview: preview || false,
+        resend: resend || false,
+        // 미리보기 때 받은 지문: 그 사이 내용이 바뀌었으면 서버가 보내지 않고 409(CHANGED)
+        ...(expectedFingerprints && { expected_fingerprints: expectedFingerprints }),
       }),
     });
   },
@@ -435,7 +515,7 @@ export const notificationAPI = {
   },
 
   // 일괄 알림톡 전송
-  sendBulkNotification: async (studentIds: number[], targetDate: string, useSubjectAverage?: boolean) => {
+  sendBulkNotification: async (studentIds: number[], targetDate: string, useSubjectAverage?: boolean, resend?: boolean, expectedFingerprints?: Record<string, string>) => {
     return apiCall("/notifications/", {
       method: "POST",
       body: JSON.stringify({
@@ -444,12 +524,15 @@ export const notificationAPI = {
         target_date: targetDate,
         preview: false,
         use_subject_average: useSubjectAverage,
+        resend: resend || false,
+        ...(expectedFingerprints && { expected_fingerprints: expectedFingerprints }),
       }),
     });
   },
 
   // 보강 안내 알림톡 전송
-  sendSupplementaryNotification: async (studentId: number, date: string, content: string) => {
+  // 보강 안내 미리보기 (실제로 나갈 문자와 지문)
+  previewSupplementaryNotification: async (studentId: number, date: string, content: string) => {
     return apiCall("/notifications/", {
       method: "POST",
       body: JSON.stringify({
@@ -457,6 +540,21 @@ export const notificationAPI = {
         student_id: studentId,
         supplementary_date: date,
         supplementary_content: content,
+        preview: true,
+      }),
+    });
+  },
+
+  sendSupplementaryNotification: async (studentId: number, date: string, content: string, resend?: boolean, expectedFingerprints?: Record<string, string>) => {
+    return apiCall("/notifications/", {
+      method: "POST",
+      body: JSON.stringify({
+        type: "supplementary",
+        student_id: studentId,
+        supplementary_date: date,
+        supplementary_content: content,
+        resend: resend || false,
+        ...(expectedFingerprints && { expected_fingerprints: expectedFingerprints }),
       }),
     });
   },

@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 from pathlib import Path
 import os
+import tempfile
 import dotenv
 import dj_database_url
 
@@ -62,16 +63,13 @@ MIDDLEWARE = [
 ]
 
 # CORS 설정
+# 학생 관리 프런트(student.comet-science.com)만 허용. 조교 관리 사이트는 이 API 를 쓰지 않으므로 넣지 않는다.
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOWED_ORIGINS = os.getenv(
-    "CORS_ALLOWED_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173,https://student.comet-science.com,https://teacher.comet-science.com",
-).split(",")
-
-CSRF_TRUSTED_ORIGINS = os.getenv(
-    "CORS_ALLOWED_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173,https://student.comet-science.com,https://teacher.comet-science.com",
-).split(",")
+_DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,https://student.comet-science.com"
+CORS_ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv("CORS_ALLOWED_ORIGINS", _DEFAULT_ORIGINS).split(",") if o.strip()
+]
+CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
 
 
 ROOT_URLCONF = "config.urls"
@@ -114,6 +112,9 @@ else:
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": BASE_DIR / "db.sqlite3",
+            # 예전 마이그레이션(0009 등)에 MySQL 전용 SQL 이 있어 sqlite 테스트 DB 에서는
+            # 마이그레이션 대신 모델로 바로 테이블을 만든다. (운영 DB 와 무관)
+            "TEST": {"MIGRATE": False},
         }
     }
 
@@ -155,6 +156,19 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# Session / CSRF cookies
+# - 세션 쿠키는 api-student.comet-science.com 전용(도메인 지정 안 함)으로 둬서
+#   teacher.comet-science.com 등 다른 서브도메인으로 전송되지 않게 한다.
+# - 예전 쿠키(sessionid, 도메인 .comet-science.com)와 섞이지 않도록 이름을 바꿨다.
+#   → 배포 직후 모든 사용자가 한 번 다시 로그인해야 한다.
+# - student.comet-science.com → api-student.comet-science.com 은 "같은 사이트"라 SameSite=Lax 로 충분.
+SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "student_sessionid")
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_SAMESITE = "Lax"
+# 프런트(JS)가 csrftoken 쿠키를 읽어야 하므로 HttpOnly 를 끄고, 운영에서는 상위 도메인에 둔다.
+CSRF_COOKIE_HTTPONLY = False
+
 # Production Security Settings
 if not DEBUG:
     # HTTPS and Proxy Settings
@@ -165,16 +179,57 @@ if not DEBUG:
     # Cookie Settings
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
-    SESSION_COOKIE_SAMESITE = "None"
-    CSRF_COOKIE_SAMESITE = "None"
-    CSRF_COOKIE_HTTPONLY = False
-    CSRF_COOKIE_DOMAIN = ".comet-science.com"
-    SESSION_COOKIE_DOMAIN = ".comet-science.com"
+    CSRF_COOKIE_DOMAIN = os.getenv("CSRF_COOKIE_DOMAIN", ".comet-science.com") or None
+    SESSION_COOKIE_DOMAIN = os.getenv("SESSION_COOKIE_DOMAIN") or None
 
     # HSTS Settings
     SECURE_HSTS_SECONDS = 31536000  # 1 year
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = "same-origin"
+
+# Django 관리자 페이지 (/admin/)
+# 운영에서는 ADMIN_URL 을 추측하기 어려운 경로로 바꾸거나 ADMIN_ENABLED=False 로 끄고,
+# ALB 에서 학원 IP 만 허용하는 것을 권장한다.
+ADMIN_ENABLED = os.getenv("ADMIN_ENABLED", "True") == "True"
+ADMIN_URL = os.getenv("ADMIN_URL", "admin/").strip("/") + "/"
+
+# Cache (로그인 실패 횟수, API 요청 제한 카운터 저장용)
+# 파일 캐시라 DB 테이블이 필요 없고, gunicorn 워커 여러 개가 같은 카운터를 공유한다.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        # 기본값은 OS 임시 폴더(서비스 계정이 항상 쓸 수 있는 곳). 바꾸려면 .env 에 CACHE_DIR 지정.
+        "LOCATION": os.getenv(
+            "CACHE_DIR", os.path.join(tempfile.gettempdir(), "comet-student-cache")
+        ),
+        "TIMEOUT": 60 * 60,
+        # 기본값(300개)이면 꽉 찼을 때 항목 1/3 을 무작위로 지운다 → 넉넉하게
+        "OPTIONS": {"MAX_ENTRIES": 20000},
+    }
+}
+
+# 로그인 실패 제한: 같은 IP 에서 15분 동안 10번 실패하면 15분간 로그인 차단
+LOGIN_FAILURE_LIMIT = int(os.getenv("LOGIN_FAILURE_LIMIT", "10"))
+LOGIN_FAILURE_WINDOW_SECONDS = int(os.getenv("LOGIN_FAILURE_WINDOW_SECONDS", str(15 * 60)))
+
+# 알림톡 "발송 중" 잠금 파일 폴더 (같은 서버의 여러 워커가 공유)
+NOTIFICATION_LOCK_DIR = os.getenv(
+    "NOTIFICATION_LOCK_DIR", os.path.join(tempfile.gettempdir(), "comet-student-locks")
+)
+
+# 서버 로그 (journalctl / gunicorn 로그로 나감)
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"simple": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "simple"}},
+    "loggers": {
+        "students": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        "django.request": {"handlers": ["console"], "level": "ERROR", "propagate": False},
+    },
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -189,10 +244,31 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    # BasicAuthentication 은 모든 API 에서 비밀번호 대입을 허용하므로 사용하지 않는다.
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
-        "rest_framework.authentication.BasicAuthentication",
     ],
+    # 운영에서는 JSON 만 응답 (DRF 의 HTML 화면(Browsable API) 비활성화)
+    "DEFAULT_RENDERER_CLASSES": (
+        ["rest_framework.renderers.JSONRenderer", "rest_framework.renderers.BrowsableAPIRenderer"]
+        if DEBUG
+        else ["rest_framework.renderers.JSONRenderer"]
+    ),
+    "EXCEPTION_HANDLER": "students.exceptions.api_exception_handler",
+    # 요청 횟수 제한 (캐시에 저장)
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.getenv("THROTTLE_ANON", "60/min"),
+        "user": os.getenv("THROTTLE_USER", "1200/min"),
+        "login": os.getenv("THROTTLE_LOGIN", "10/min"),
+        # 학생 관리 화면은 출석 1건마다 미리보기+발송 요청을 보내므로 여유 있게
+        "notifications": os.getenv("THROTTLE_NOTIFICATIONS", "120/min"),
+    },
+    # ALB 뒤에서 실제 접속 IP 를 X-Forwarded-For 의 마지막 값으로 판단 (ALB 1단)
+    "NUM_PROXIES": int(os.getenv("NUM_PROXIES", "0" if DEBUG else "1")),
 }
 
 # BizM Alimtalk Settings

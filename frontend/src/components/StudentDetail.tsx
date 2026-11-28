@@ -18,7 +18,8 @@ import {
   CircularProgress,
   IconButton,
 } from '@mui/material';
-import { ArrowBackIosNew, ArrowForwardIos } from '@mui/icons-material';
+import ArrowBackIosNew from '@mui/icons-material/ArrowBackIosNew';
+import ArrowForwardIos from '@mui/icons-material/ArrowForwardIos';
 import {
   LineChart,
   Line,

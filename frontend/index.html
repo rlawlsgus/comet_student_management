@@ -3,7 +3,8 @@
   <head>
     <script>
       const correctHost = 'student.comet-science.com';
-      if (window.location.hostname !== correctHost) {
+      const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+      if (!isLocalhost && window.location.hostname !== correctHost) {
         window.location.replace('https://' + correctHost + window.location.pathname + window.location.search);
       }
     </script>

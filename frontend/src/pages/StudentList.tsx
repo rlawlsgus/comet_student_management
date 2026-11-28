@@ -33,17 +33,19 @@ import {
   FormControlLabel,
   CircularProgress,
 } from '@mui/material';
-import { 
-  Edit as EditIcon, 
-  Delete as DeleteIcon,
-  AutoStories as NoteIcon,
-  Send as SendIcon,
-  Assignment as AssignmentIcon,
-  School as SchoolIcon
-} from '@mui/icons-material';
+import EditIcon from '@mui/icons-material/Edit';
+import DeleteIcon from '@mui/icons-material/Delete';
+import NoteIcon from '@mui/icons-material/AutoStories';
+import SendIcon from '@mui/icons-material/Send';
+import AssignmentIcon from '@mui/icons-material/Assignment';
+import SchoolIcon from '@mui/icons-material/School';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { studentAPI, classAPI, attendanceAPI, examAPI, notificationAPI, subjectAPI } from '../services/api';
+import { studentAPI, classAPI, attendanceAPI, examAPI, notificationAPI, subjectAPI, isAlreadySent, fingerprintsOf } from '../services/api';
+import MessagePreview from '../components/MessagePreview';
+import StudentImportDialog from '../components/StudentImportDialog';
+import BulkRecordDialog from '../components/BulkRecordDialog';
+import AlreadySentChip from '../components/AlreadySentChip';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
@@ -98,6 +100,10 @@ const StudentList: React.FC = () => {
   const [openAttendanceDialog, setOpenAttendanceDialog] = useState(false);
   const [openExamDialog, setOpenExamDialog] = useState(false);
   const [openSendDialog, setOpenSendDialog] = useState(false);
+  const [openImportDialog, setOpenImportDialog] = useState(false);
+  const [openBulkRecordDialog, setOpenBulkRecordDialog] = useState(false);
+  // 같은 내용으로 이미 보낸 학생에게도 다시 보낼지
+  const [resendDuplicates, setResendDuplicates] = useState(false);
   const [useSubjectAverage, setUseSubjectAverage] = useState<boolean>(false);
   const [openResultDialog, setOpenResultDialog] = useState(false);
   const [sendResult, setSendResult] = useState<{ total: number; success: number; failed: any[] }>({ total: 0, success: 0, failed: [] });
@@ -254,7 +260,8 @@ const StudentList: React.FC = () => {
       setStudents(students.filter(s => s.id !== deleteTarget.id));
       setSnackbar({ open: true, message: response.message || '학생이 성공적으로 삭제되었습니다.', severity: 'success' });
     } catch (error: any) {
-      const errorMessage = error.response?.data?.detail || '학생 삭제에 실패했습니다.';
+      // apiCall 은 서버의 detail 메시지를 error.message 로 넘겨준다
+      const errorMessage = error.message || '학생 삭제에 실패했습니다.';
       setSnackbar({ open: true, message: errorMessage, severity: 'error' });
     }
     
@@ -389,11 +396,17 @@ const StudentList: React.FC = () => {
     const formattedDate = `${format(supplementaryData.date, 'MM월 dd일')} ${hour}시 ${minute}분`;
 
     try {
-      await notificationAPI.sendSupplementaryNotification(
-        selectedStudent.id,
-        formattedDate,
-        supplementaryData.content
-      );
+      // 실제로 나갈 문자를 먼저 보여주고 확인받는다
+      const preview = await notificationAPI.previewSupplementaryNotification(selectedStudent.id, formattedDate, supplementaryData.content);
+      if (!window.confirm(`다음 내용으로 보냅니다.\n\n${preview.message}`)) return;
+      const expected = fingerprintsOf([preview]);
+      try {
+        await notificationAPI.sendSupplementaryNotification(selectedStudent.id, formattedDate, supplementaryData.content, false, expected);
+      } catch (err: any) {
+        // 같은 내용으로 이미 보낸 적이 있으면 한 번 더 확인
+        if (!isAlreadySent(err) || !window.confirm(`${err.message}\n\n그래도 다시 보낼까요?`)) throw err;
+        await notificationAPI.sendSupplementaryNotification(selectedStudent.id, formattedDate, supplementaryData.content, true, expected);
+      }
       setSnackbar({ open: true, message: '보강 안내 알림톡이 전송되었습니다.', severity: 'success' });
       setOpenSupplementaryDialog(false);
       setSupplementaryData({
@@ -476,10 +489,17 @@ const StudentList: React.FC = () => {
         return;
       }
 
-      const response = await notificationAPI.sendBulkNotification(studentIds, today, useSubjectAverage);
-      
+      const response = await notificationAPI.sendBulkNotification(studentIds, today, useSubjectAverage, resendDuplicates, fingerprintsOf(sendTargets));
+
       const successCount = response.success || 0;
       const failedCount = (response.failed_items || []).length;
+      const skippedItems: any[] = response.skipped_items || [];
+      const skippedCount = skippedItems.length;
+      const changedCount = skippedItems.filter((i) => i.code === 'CHANGED').length;
+      const alreadyCount = skippedItems.filter((i) => i.code === 'ALREADY_SENT').length;
+      let skippedNote = '';
+      if (alreadyCount > 0) skippedNote += ` (이미 같은 내용으로 보낸 ${alreadyCount}명은 다시 보내지 않았습니다)`;
+      if (changedCount > 0) skippedNote += ` (미리보기 이후 내용이 바뀐 ${changedCount}명은 보내지 않았습니다. 다시 미리보기 후 보내주세요)`;
 
       if (failedCount > 0) {
         setSendResult({
@@ -491,12 +511,13 @@ const StudentList: React.FC = () => {
       } else {
         setSnackbar({ 
           open: true, 
-          message: `${successCount}명에게 알림톡을 성공적으로 전송했습니다.`, 
-          severity: 'success' 
+          message: `${successCount}명에게 알림톡을 성공적으로 전송했습니다.${skippedNote}`,
+          severity: skippedCount > 0 ? 'info' : 'success' 
         });
       }
       
       setOpenSendDialog(false);
+      setResendDuplicates(false);
     } catch (error: any) {
       const errorMessage = error.message || '알림톡 전송 중 오류가 발생했습니다.';
       setSnackbar({ open: true, message: errorMessage, severity: 'error' });
@@ -516,15 +537,27 @@ const StudentList: React.FC = () => {
       const response = await notificationAPI.sendBulkNotification(studentIds, today, useSubjectAverage);
       
       const newSuccessCount = sendResult.success + (response.success || 0);
+      // 결과 불명 등으로 서버가 다시 보내지 않은 건(skipped)도 "아직 안 보냄" 으로 남겨 보여준다
+      const skipped: any[] = response.skipped_items || [];
+      const notSent = [
+        ...(response.failed_items || []),
+        ...skipped.map((item: any) => ({ ...item, error_code: item.code })),
+      ];
       setSendResult({
         total: sendResult.total,
         success: newSuccessCount,
-        failed: response.failed_items || [],
+        failed: notSent,
       });
 
-      if ((response.failed_items || []).length === 0) {
+      if (notSent.length === 0) {
         setSnackbar({ open: true, message: '모든 실패 건이 재전송되었습니다.', severity: 'success' });
         setOpenResultDialog(false);
+      } else if (skipped.length > 0) {
+        setSnackbar({
+          open: true,
+          message: `${skipped.length}건은 이미 전달됐을 수 있어 자동으로 다시 보내지 않았습니다. 발송 이력을 확인해주세요.`,
+          severity: 'warning',
+        });
       }
     } catch (error: any) {
       setSnackbar({ open: true, message: '재전송 중 오류가 발생했습니다.', severity: 'error' });
@@ -564,6 +597,10 @@ const StudentList: React.FC = () => {
           <Button variant="contained" color="secondary" startIcon={<SendIcon />} onClick={loadSendTargetData} disabled={filteredStudents.length === 0 || loadingSendData}>
             {loadingSendData ? '데이터 로딩 중...' : '일괄 전송'}
           </Button>
+          <Button variant="outlined" onClick={() => setOpenBulkRecordDialog(true)} disabled={filteredStudents.length === 0}>
+            출석·시험 일괄 입력
+          </Button>
+          {canEdit && <Button variant="outlined" color="primary" onClick={() => setOpenImportDialog(true)}>엑셀로 등록</Button>}
           {canEdit && <Button variant="contained" color="primary" onClick={() => navigate('/students/new')}>학생 추가</Button>}
         </Box>
       </Box>
@@ -953,54 +990,28 @@ const StudentList: React.FC = () => {
               label={<Typography variant="body2">전체 평균으로 보내기 (체크하지 않으면 반 평균으로 계산됩니다)</Typography>}
             />
           </Box>
+          {sendTargets.some((t) => t.already_sent) && (
+            <Alert severity="warning" sx={{ mb: 2 }}>
+              {sendTargets.filter((t) => t.already_sent).length}명은 같은 내용으로 이미 보낸 기록이 있어 기본적으로 다시 보내지 않습니다.
+              <Box sx={{ mt: 1 }}>
+                <FormControlLabel
+                control={<Checkbox checked={resendDuplicates} onChange={(e) => setResendDuplicates(e.target.checked)} />}
+                label={<Typography variant="body2">이미 보낸 학생에게도 다시 보내기</Typography>}
+              />
+              </Box>
+            </Alert>
+          )}
           <Divider sx={{ my: 2 }} />
           <Typography variant="h6" sx={{ mb: 2 }}>전송할 내용 미리보기</Typography>
           <Box sx={{ maxHeight: 400, overflow: 'auto', mb: 2 }}>
             {sendTargets.map((target, index) => (
               <Box key={index} sx={{ mb: 3, p: 2, border: '1px solid #e0e0e0', borderRadius: 1 }}>
-                <Typography variant="h6" sx={{ mb: 1, color: 'primary.main' }}>{target.student.name} 학생</Typography>
-                <Typography variant="body2" sx={{ mb: 1 }}><strong>학부모 연락처:</strong> {target.student.parent_phone}</Typography>
-                <Divider sx={{ my: 1 }} />
-                <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 'bold' }}>출석 기록</Typography>
-                <Typography variant="body2" sx={{ mb: 1 }}>
-                  날짜: <strong>{target.attendance.date}</strong><br />
-                  수업 종류: <strong>{target.attendance.class_type_display}</strong><br />
-                  내용: <strong>{target.attendance.content}</strong><br />
-                  지각: <strong>{target.attendance.is_late ? '예' : '아니오'}</strong><br />
-                  숙제 이행도: <strong>{target.attendance.homework_completion}%</strong><br />
-                  숙제 정답률: <strong>{target.attendance.homework_accuracy}%</strong>
+                <Typography variant="h6" sx={{ mb: 1, color: 'primary.main' }}>
+                  {target.student.name} 학생
+                  <AlreadySentChip info={target.already_sent} />
                 </Typography>
-                {target.exams.length > 0 ? (
-                  <>
-                    <Divider sx={{ my: 1 }} />
-                    <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 'bold', color: 'primary.main' }}>테스트 상세 결과 ({target.exams.length}개)</Typography>
-                    {target.exams.map((exam: any, examIndex: number) => (
-                      <Box key={examIndex} sx={{ mb: 1, p: 1, backgroundColor: '#f9f9f9', borderRadius: 1, border: '1px solid #eee' }}>
-                        <Typography variant="body2">
-                          <strong>- {exam.name} ({exam.category_display})</strong>:{' '}
-                          {exam.is_unsubmitted 
-                            ? '미제출' 
-                            : (exam.grade ? `${exam.grade} 등급` : `${exam.score}/${exam.max_score}점`)}
-                          {exam.class_average && !exam.grade && !exam.is_unsubmitted && (
-                            <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                              ({useSubjectAverage ? '전체' : '반'} 평균: {Math.round(exam.class_average * 10) / 10}점 / 최고: {exam.class_max_score}점)
-                            </Typography>
-                          )}
-                        </Typography>
-                        {exam.comment && (
-                          <Typography variant="caption" display="block" sx={{ mt: 0.5, color: 'text.secondary', fontStyle: 'italic' }}>
-                            (코멘트: {exam.comment})
-                          </Typography>
-                        )}
-                      </Box>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    <Divider sx={{ my: 1 }} />
-                    <Typography variant="body2" color="text.secondary">관련된 시험 기록이 없습니다.</Typography>
-                  </>
-                )}
+                <Typography variant="body2" sx={{ mb: 1 }}><strong>학부모 연락처:</strong> {target.student.parent_phone}</Typography>
+                <MessagePreview text={target.message} />
               </Box>
             ))}
           </Box>
@@ -1037,9 +1048,15 @@ const StudentList: React.FC = () => {
                     <Box>
                       <Typography>{item.student.name}</Typography>
                       <Typography variant="body2" color="text.secondary">{item.student.parent_phone}</Typography>
+                      {item.skip_reason && (
+                        <Typography variant="caption" color="warning.main" display="block">{item.skip_reason}</Typography>
+                      )}
                     </Box>
                     {item.error_code === 'K120' && (
                       <Chip label="알림톡 차단됨" size="small" color="error" variant="outlined" />
+                    )}
+                    {item.error_code === 'UNKNOWN' && (
+                      <Chip label="결과 불명" size="small" color="warning" variant="outlined" />
                     )}
                   </Box>
                 ))}
@@ -1137,6 +1154,24 @@ ${supplementaryData.content || '(내용 입력)'}
         </DialogActions>
       </Dialog>
       
+      <StudentImportDialog
+        open={openImportDialog}
+        onClose={() => setOpenImportDialog(false)}
+        onImported={(message) => {
+          setSnackbar({ open: true, message, severity: 'success' });
+          fetchData();
+        }}
+      />
+
+      <BulkRecordDialog
+        open={openBulkRecordDialog}
+        onClose={() => setOpenBulkRecordDialog(false)}
+        students={filteredStudents}
+        classes={classes}
+        defaultClassId={filters.classId && filters.classId !== 'UNASSIGNED' ? Number(filters.classId) : null}
+        onSaved={(message) => setSnackbar({ open: true, message, severity: 'success' })}
+      />
+
       <Snackbar open={snackbar.open} autoHideDuration={6000} onClose={handleSnackbarClose} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
         <Alert onClose={handleSnackbarClose} severity={snackbar.severity} sx={{ width: '100%' }}>
           {snackbar.message}

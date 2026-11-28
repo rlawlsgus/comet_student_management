@@ -6,7 +6,8 @@ interface User {
   username: string;
   name: string;
   role: string;
-  subject: string;
+  subject?: string;
+  subjects?: { id: number; name: string }[];
 }
 
 interface AuthContextType {
