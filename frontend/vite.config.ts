@@ -2,17 +2,10 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  build: {
-    rollupOptions: {
-      output: {
-        // 자주 바뀌지 않는 큰 라이브러리를 따로 묶어서 배포 후에도 브라우저 캐시를 재사용
-        manualChunks: {
-          react: ["react", "react-dom", "react-router-dom"],
-          mui: ["@mui/material", "@emotion/react", "@emotion/styled"],
-        },
-      },
-    },
-  },
+  // 주의: build.rollupOptions.output.manualChunks 로 react / mui 를 따로 묶으면
+  // 묶음끼리 서로 참조(순환)하면서 React 가 준비되기 전에 다른 코드가 실행돼
+  // "Cannot read properties of undefined (reading 'createContext')" 로 흰 화면이 된다.
+  // 페이지별 React.lazy 분할만 쓰고, 공통 라이브러리 묶음은 Vite 자동 분할에 맡긴다.
   test: {
     environment: "jsdom",
     globals: true,
