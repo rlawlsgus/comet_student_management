@@ -28,6 +28,7 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import { attendanceAPI } from '../services/api';
+import { businessDateString } from '../utils/dateUtils';
 
 /**
  * 출석·시험 일괄 입력
@@ -87,11 +88,8 @@ const CATEGORY_LABELS: Record<ExamCategory, string> = {
 const GRADES = ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D', 'F'];
 const isScoreCategory = (c: ExamCategory) => c === 'REVIEW' || c === 'SCHOOL' || c === 'MOCK';
 
-const todayString = () => {
-  const d = new Date();
-  const pad = (n: number) => n.toString().padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
+// 기본 날짜: 새벽 4시 전이면 전날 (수업 끝나고 자정을 넘겨 입력하는 경우)
+const todayString = () => businessDateString();
 
 const emptyCell = (): ExamCell => ({ result: 'scored', score: '', grade: 'A' });
 
