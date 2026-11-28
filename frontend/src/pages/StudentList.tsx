@@ -53,6 +53,7 @@ import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { format } from 'date-fns';
+import { BUSINESS_DAY_START_HOUR, businessDate, businessDateString } from '../utils/dateUtils';
 
 interface Subject {
   id: number;
@@ -108,6 +109,8 @@ const StudentList: React.FC = () => {
   // 같은 내용으로 이미 보낸 학생에게도 다시 보낼지
   const [resendDuplicates, setResendDuplicates] = useState(false);
   const [useSubjectAverage, setUseSubjectAverage] = useState<boolean>(false);
+  // 알림톡 일괄 전송: 어느 날짜 수업을 보낼지 (기본: 새벽 4시 전이면 전날)
+  const [sendDate, setSendDate] = useState<string>(() => businessDateString());
   const [openResultDialog, setOpenResultDialog] = useState(false);
   const [sendResult, setSendResult] = useState<{ total: number; success: number; failed: any[] }>({ total: 0, success: 0, failed: [] });
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
@@ -129,7 +132,7 @@ const StudentList: React.FC = () => {
   });
 
   const [newAttendance, setNewAttendance] = useState({
-    date: new Date(),
+    date: businessDate(),
     class_type: 'REGULAR',
     content: '',
     is_late: 'false' as string,
@@ -158,11 +161,12 @@ const StudentList: React.FC = () => {
     sessionStorage.setItem('studentListFilters', JSON.stringify(filters));
   }, [filters]);
 
+  // 전송 창이 열린 상태에서 평균 기준이나 날짜를 바꾸면 미리보기를 다시 불러온다
   useEffect(() => {
     if (openSendDialog) {
       loadSendTargetData();
     }
-  }, [useSubjectAverage]);
+  }, [useSubjectAverage, sendDate]);
 
   const fetchData = async () => {
     try {
@@ -451,22 +455,36 @@ const StudentList: React.FC = () => {
   const [sendTargets, setSendTargets] = useState<any[]>([]);
   const [loadingSendData, setLoadingSendData] = useState(false);
 
-  const loadSendTargetData = async () => {
+  /**
+   * 알림톡 일괄 전송 미리보기 불러오기.
+   * - 버튼으로 처음 열 때는 '업무 날짜'(새벽 4시 전이면 전날)로 시작
+   * - 창이 열린 상태에서 날짜를 바꿨는데 그 날 출석이 없으면, 창은 그대로 두고 대상만 비운다
+   */
+  const loadSendTargetData = async (dateOverride?: string) => {
     if (filteredStudents.length === 0) {
       setSnackbar({ open: true, message: '전송할 학생이 없습니다.', severity: 'error' });
       return;
     }
+    const targetDate = dateOverride ?? sendDate;
+    const showNoTargets = () => {
+      if (openSendDialog) setSendTargets([]);
+      else
+        setSnackbar({
+          open: true,
+          message: `${targetDate} 수업에 출석한 학생이 없습니다. (새벽 ${BUSINESS_DAY_START_HOUR}시 전에는 전날 수업 기준)`,
+          severity: 'info',
+        });
+    };
 
     try {
       setLoadingSendData(true);
       setError('');
-      const today = format(new Date(), 'yyyy-MM-dd');
       const studentIds = filteredStudents.map(s => s.id);
-      
-      const previewData = await notificationAPI.getBulkNotificationPreview(studentIds, today, useSubjectAverage);
+
+      const previewData = await notificationAPI.getBulkNotificationPreview(studentIds, targetDate, useSubjectAverage);
 
       if (!previewData || previewData.length === 0) {
-        setSnackbar({ open: true, message: '오늘 출석 기록이 있는 학생이 없습니다.', severity: 'info' });
+        showNoTargets();
         return;
       }
 
@@ -474,16 +492,23 @@ const StudentList: React.FC = () => {
       setOpenSendDialog(true);
     } catch (error: any) {
       const errorMessage = error.message || '전송 데이터를 불러오는 중 오류가 발생했습니다.';
-      setSnackbar({ open: true, message: errorMessage, severity: 'error' });
+      if (errorMessage.includes('전송할 출석 기록이 없습니다')) showNoTargets();
+      else setSnackbar({ open: true, message: errorMessage, severity: 'error' });
     } finally {
       setLoadingSendData(false);
     }
+  };
+
+  /** '알림톡 일괄 전송' 버튼: 날짜를 업무 날짜로 맞추고 미리보기 */
+  const openBulkSend = () => {
+    const d = businessDateString();
+    setSendDate(d);
+    loadSendTargetData(d);
   };
   
   const handleSendKakaoNotification = async () => {
     try {
       setLoading(true);
-      const today = format(new Date(), 'yyyy-MM-dd');
       const studentIds = sendTargets.map(target => target.student.id);
 
       if (studentIds.length === 0) {
@@ -492,7 +517,8 @@ const StudentList: React.FC = () => {
         return;
       }
 
-      const response = await notificationAPI.sendBulkNotification(studentIds, today, useSubjectAverage, resendDuplicates, fingerprintsOf(sendTargets));
+      // 미리보기와 같은 날짜로 보낸다 (자정을 넘겨 보내도 미리보기 때 고른 날짜 그대로)
+      const response = await notificationAPI.sendBulkNotification(studentIds, sendDate, useSubjectAverage, resendDuplicates, fingerprintsOf(sendTargets));
 
       const successCount = response.success || 0;
       const failedCount = (response.failed_items || []).length;
@@ -532,12 +558,11 @@ const StudentList: React.FC = () => {
   const handleRetryFailed = async () => {
     try {
       setLoading(true);
-      const today = format(new Date(), 'yyyy-MM-dd');
       const studentIds = sendResult.failed.map(item => item.student.id);
 
       if (studentIds.length === 0) return;
 
-      const response = await notificationAPI.sendBulkNotification(studentIds, today, useSubjectAverage);
+      const response = await notificationAPI.sendBulkNotification(studentIds, sendDate, useSubjectAverage);
       
       const newSuccessCount = sendResult.success + (response.success || 0);
       // 결과 불명 등으로 서버가 다시 보내지 않은 건(skipped)도 "아직 안 보냄" 으로 남겨 보여준다
@@ -597,9 +622,9 @@ const StudentList: React.FC = () => {
           />
         </Box>
         <Box sx={{ display: 'flex', gap: 2 }}>
-          <Tooltip title="오늘 출석한 학생의 학부모님께 수업 결과 알림톡을 보냅니다 (보내기 전에 미리보기)">
+          <Tooltip title={`오늘 출석한 학생의 학부모님께 수업 결과 알림톡을 보냅니다. 새벽 ${BUSINESS_DAY_START_HOUR}시 전에는 전날 수업 기준 (보내기 전에 미리보기)`}>
             <span>
-              <Button variant="contained" color="secondary" startIcon={<SendIcon />} onClick={loadSendTargetData} disabled={filteredStudents.length === 0 || loadingSendData}>
+              <Button variant="contained" color="secondary" startIcon={<SendIcon />} onClick={openBulkSend} disabled={filteredStudents.length === 0 || loadingSendData}>
                 {loadingSendData ? '불러오는 중...' : '알림톡 일괄 전송'}
               </Button>
             </span>
@@ -693,7 +718,7 @@ const StudentList: React.FC = () => {
                             ...newAttendance,
                             class_info: student.classes[0] || null,
                             is_late: 'false',
-                            date: new Date()
+                            date: businessDate() // 새벽 4시 전이면 전날
                           });
                           setOpenAttendanceDialog(true); 
                         }} 
@@ -973,9 +998,32 @@ const StudentList: React.FC = () => {
       >
         <DialogTitle>일괄 알림톡 전송 확인</DialogTitle>
         <DialogContent>
-          <Typography sx={{ mb: 2 }}>
-            오늘({format(new Date(), 'yyyy-MM-dd')}) 출석한 학생 <strong>{sendTargets.length}명</strong>의 학부모님께 보냅니다.
-          </Typography>
+          <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+            <TextField
+              size="small"
+              type="date"
+              label="수업 날짜"
+              value={sendDate}
+              onChange={(e) => e.target.value && setSendDate(e.target.value)}
+              InputLabelProps={{ shrink: true }}
+              disabled={loading || loadingSendData}
+              sx={{ width: 170 }}
+            />
+            <Typography>
+              {loadingSendData ? (
+                '불러오는 중...'
+              ) : sendTargets.length > 0 ? (
+                <>이 날 출석한 학생 <strong>{sendTargets.length}명</strong>의 학부모님께 보냅니다.</>
+              ) : (
+                '이 날 출석한 학생이 없어요. 날짜를 확인해주세요.'
+              )}
+            </Typography>
+          </Box>
+          {sendDate !== format(new Date(), 'yyyy-MM-dd') && (
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: -1, mb: 2 }}>
+              오늘이 아닌 날짜예요. {new Date().getHours() < BUSINESS_DAY_START_HOUR ? `새벽 ${BUSINESS_DAY_START_HOUR}시 전이라 전날 수업으로 맞춰뒀어요.` : ''}
+            </Typography>
+          )}
           <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
             <Typography variant="subtitle2">비교할 평균</Typography>
             <ToggleButtonGroup
@@ -1019,7 +1067,12 @@ const StudentList: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => { setOpenSendDialog(false); setSendTargets([]); setUseSubjectAverage(false); }} variant="outlined" disabled={loading}>취소</Button>
-          <Button onClick={handleSendKakaoNotification} color="primary" variant="contained" disabled={loading}>
+          <Button
+            onClick={handleSendKakaoNotification}
+            color="primary"
+            variant="contained"
+            disabled={loading || loadingSendData || sendTargets.filter((t) => resendDuplicates || !t.already_sent).length === 0}
+          >
             {loading ? <CircularProgress size={24} /> : `${sendTargets.filter((t) => resendDuplicates || !t.already_sent).length}명에게 보내기`}
           </Button>
         </DialogActions>

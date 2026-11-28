@@ -35,6 +35,7 @@ import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { format } from 'date-fns';
+import { businessDate } from '../utils/dateUtils';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import DeleteIcon from '@mui/icons-material/Delete';
 import SendIcon from '@mui/icons-material/Send';
@@ -150,7 +151,7 @@ const [useSubjectAverage, setUseSubjectAverage] = useState<boolean>(false);
     severity: 'success',
   });
   const [newAttendance, setNewAttendance] = useState({
-    date: new Date(),
+    date: businessDate(), // 새벽 4시 전이면 전날
     class_type: 'REGULAR',
     content: '',
     is_late: 'false' as string,
@@ -265,7 +266,7 @@ const [useSubjectAverage, setUseSubjectAverage] = useState<boolean>(false);
       
       // 폼 초기화
       setNewAttendance({
-        date: new Date(),
+        date: businessDate(),
         class_type: 'REGULAR',
         content: '',
         is_late: 'false',
@@ -798,7 +799,7 @@ ${supplementaryData.content || '(내용 입력)'}
                     setNewAttendance({
                       ...newAttendance,
                       is_late: 'false',
-                      date: new Date()
+                      date: businessDate() // 새벽 4시 전이면 전날
                     });
                     setOpenAttendanceDialog(true);
                   }}
