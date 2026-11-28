@@ -31,7 +31,10 @@ import {
   Chip,
   Checkbox,
   FormControlLabel,
+  FormHelperText,
   CircularProgress,
+  ToggleButton,
+  ToggleButtonGroup,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -594,9 +597,13 @@ const StudentList: React.FC = () => {
           />
         </Box>
         <Box sx={{ display: 'flex', gap: 2 }}>
-          <Button variant="contained" color="secondary" startIcon={<SendIcon />} onClick={loadSendTargetData} disabled={filteredStudents.length === 0 || loadingSendData}>
-            {loadingSendData ? '데이터 로딩 중...' : '일괄 전송'}
-          </Button>
+          <Tooltip title="오늘 출석한 학생의 학부모님께 수업 결과 알림톡을 보냅니다 (보내기 전에 미리보기)">
+            <span>
+              <Button variant="contained" color="secondary" startIcon={<SendIcon />} onClick={loadSendTargetData} disabled={filteredStudents.length === 0 || loadingSendData}>
+                {loadingSendData ? '불러오는 중...' : '알림톡 일괄 전송'}
+              </Button>
+            </span>
+          </Tooltip>
           <Button variant="outlined" onClick={() => setOpenBulkRecordDialog(true)} disabled={filteredStudents.length === 0}>
             출석·시험 일괄 입력
           </Button>
@@ -604,10 +611,6 @@ const StudentList: React.FC = () => {
           {canEdit && <Button variant="contained" color="primary" onClick={() => navigate('/students/new')}>학생 추가</Button>}
         </Box>
       </Box>
-
-      <Alert severity="info" sx={{ mb: 3 }}>
-        ※ 일괄 전송 시 오늘 출석 기록이 있는 학생들에게만 알림톡이 전송됩니다. 시험 종류는 알림톡 내용에 포함되지 않습니다.
-      </Alert>
 
       <Paper sx={{ p: 2, mb: 3 }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -759,10 +762,10 @@ const StudentList: React.FC = () => {
             </FormControl>
             <TextField fullWidth multiline rows={3} label="수업 내용" value={newAttendance.content} onChange={(e) => setNewAttendance({ ...newAttendance, content: e.target.value })} sx={{ mb: 2 }}/>
             <FormControl fullWidth sx={{ mb: 2 }}>
-                <InputLabel>지각 여부</InputLabel>
-                <Select value={newAttendance.is_late} label="지각 여부" onChange={(e) => setNewAttendance({ ...newAttendance, is_late: e.target.value })}>
-                    <MenuItem value="false">아니오</MenuItem>
-                    <MenuItem value="true">예</MenuItem>
+                <InputLabel>출결</InputLabel>
+                <Select value={newAttendance.is_late} label="출결" onChange={(e) => setNewAttendance({ ...newAttendance, is_late: e.target.value })}>
+                    <MenuItem value="false">출석</MenuItem>
+                    <MenuItem value="true">지각</MenuItem>
                 </Select>
             </FormControl>
             <Typography gutterBottom>숙제 이행도: {newAttendance.homework_completion}%</Typography>
@@ -781,6 +784,29 @@ const StudentList: React.FC = () => {
         <DialogContent>
           {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
           <FormControl fullWidth sx={{ mt: 2, mb: 2 }}>
+            <InputLabel id="attendance-label">수업 (날짜 · 반)</InputLabel>
+            <Select
+              labelId="attendance-label"
+              value={newExam.attendance || ''}
+              label="수업 (날짜 · 반)"
+              onChange={(e) => setNewExam({ ...newExam, attendance: e.target.value as number })}
+              MenuProps={{
+                PaperProps: {
+                  style: {
+                    maxHeight: 300,
+                  },
+                },
+              }}
+            >
+              {studentAttendances.map((attendance) => (
+                <MenuItem key={attendance.id} value={attendance.id}>
+                  {`${attendance.date} · ${attendance.class_info_name || '알 수 없는 반'}`}
+                </MenuItem>
+              ))}
+            </Select>
+            <FormHelperText>시험을 본 수업을 고르세요 (출석 기록이 있는 수업만 나와요)</FormHelperText>
+          </FormControl>
+          <FormControl fullWidth sx={{ mb: 2 }}>
             <InputLabel id="exam-category-label">시험 종류</InputLabel>
             <Select
               labelId="exam-category-label"
@@ -845,7 +871,7 @@ const StudentList: React.FC = () => {
                     }
                   }}
                   sx={{ mb: 1 }}
-                  helperText="수식 입력 가능 (예: 80+5, 100-10, -5). 음수 입력 시 만점에서 차감됩니다."
+                  helperText="예: 85 · 80+5 · -5 (만점에서 5점 감점)"
                 />
               )}
             </>
@@ -880,7 +906,7 @@ const StudentList: React.FC = () => {
                     }
                   }}
                   sx={{ mb: 1 }}
-                  helperText="수식 입력 가능 (예: 40+5, 50-10, -5). 음수 입력 시 만점에서 차감됩니다."
+                  helperText="예: 45 · 40+5 · -5 (만점에서 5점 감점)"
                 />
               )}
             </>
@@ -921,29 +947,6 @@ const StudentList: React.FC = () => {
               />
             </>
           )}
-          
-          <FormControl fullWidth>
-            <InputLabel id="attendance-label">출석 기록 선택</InputLabel>
-            <Select
-              labelId="attendance-label"
-              value={newExam.attendance || ''}
-              label="출석 기록 선택"
-              onChange={(e) => setNewExam({ ...newExam, attendance: e.target.value as number })}
-              MenuProps={{
-                PaperProps: {
-                  style: {
-                    maxHeight: 300,
-                  },
-                },
-              }}
-            >
-              {studentAttendances.map((attendance) => (
-                <MenuItem key={attendance.id} value={attendance.id}>
-                  {`${attendance.date} - ${attendance.class_info_name || '알 수 없는 반'}`}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenExamDialog(false)}>취소</Button>
@@ -970,25 +973,22 @@ const StudentList: React.FC = () => {
       >
         <DialogTitle>일괄 알림톡 전송 확인</DialogTitle>
         <DialogContent>
-          <Alert severity="info" sx={{ mb: 2 }}>
-            오늘 출석 기록이 있는 학생들의 정보를 학부모님께 전송합니다. (시험 종류는 전송 내용에 포함되지 않습니다)
-          </Alert>
-          <Typography variant="h6" sx={{ mb: 1 }}>전송 대상</Typography>
           <Typography sx={{ mb: 2 }}>
-            학생 수: <strong>{sendTargets.length}명</strong><br />
-            전송 조건: 오늘({format(new Date(), 'yyyy-MM-dd')}) 출석 기록이 있는 학생
+            오늘({format(new Date(), 'yyyy-MM-dd')}) 출석한 학생 <strong>{sendTargets.length}명</strong>의 학부모님께 보냅니다.
           </Typography>
-          <Box sx={{ mb: 2, display: 'flex', alignItems: 'center' }}>
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={useSubjectAverage}
-                  onChange={(e) => setUseSubjectAverage(e.target.checked)}
-                  color="primary"
-                />
-              }
-              label={<Typography variant="body2">전체 평균으로 보내기 (체크하지 않으면 반 평균으로 계산됩니다)</Typography>}
-            />
+          <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+            <Typography variant="subtitle2">비교할 평균</Typography>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              color="primary"
+              value={useSubjectAverage ? 'subject' : 'class'}
+              onChange={(_, v: 'class' | 'subject' | null) => v && setUseSubjectAverage(v === 'subject')}
+              aria-label="알림톡에 넣을 평균 기준"
+            >
+              <ToggleButton value="class" sx={{ px: 2 }}>반 평균</ToggleButton>
+              <ToggleButton value="subject" sx={{ px: 2 }}>전체 평균</ToggleButton>
+            </ToggleButtonGroup>
           </Box>
           {sendTargets.some((t) => t.already_sent) && (
             <Alert severity="warning" sx={{ mb: 2 }}>
@@ -1002,7 +1002,7 @@ const StudentList: React.FC = () => {
             </Alert>
           )}
           <Divider sx={{ my: 2 }} />
-          <Typography variant="h6" sx={{ mb: 2 }}>전송할 내용 미리보기</Typography>
+          <Typography variant="h6" sx={{ mb: 2 }}>보낼 내용 미리보기</Typography>
           <Box sx={{ maxHeight: 400, overflow: 'auto', mb: 2 }}>
             {sendTargets.map((target, index) => (
               <Box key={index} sx={{ mb: 3, p: 2, border: '1px solid #e0e0e0', borderRadius: 1 }}>
@@ -1015,12 +1015,12 @@ const StudentList: React.FC = () => {
               </Box>
             ))}
           </Box>
-          <Alert severity="warning" sx={{ mb: 2 }}>위 내용이 각 학생의 학부모님께 전송됩니다. 신중하게 확인 후 전송해주세요.</Alert>
+          <Alert severity="warning" sx={{ mb: 2 }}>보내면 취소할 수 없어요. 내용을 확인한 뒤 보내주세요.</Alert>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => { setOpenSendDialog(false); setSendTargets([]); setUseSubjectAverage(false); }} variant="outlined" disabled={loading}>취소</Button>
           <Button onClick={handleSendKakaoNotification} color="primary" variant="contained" disabled={loading}>
-            {loading ? <CircularProgress size={24} /> : '전송'}
+            {loading ? <CircularProgress size={24} /> : `${sendTargets.filter((t) => resendDuplicates || !t.already_sent).length}명에게 보내기`}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1149,7 +1149,7 @@ ${supplementaryData.content || '(내용 입력)'}
         <DialogActions>
           <Button onClick={() => setOpenSupplementaryDialog(false)}>취소</Button>
           <Button onClick={handleSupplementarySubmit} variant="contained" color="secondary">
-            전송하기
+            보강 안내 보내기
           </Button>
         </DialogActions>
       </Dialog>

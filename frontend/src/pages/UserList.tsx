@@ -21,6 +21,7 @@ import {
   Snackbar,
   Chip,
   Divider,
+  Tooltip,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -256,7 +257,7 @@ const UserList: React.FC = () => {
               color="error"
               onClick={() => setClearLogsDialogOpen(true)}
             >
-              발송 이력 초기화
+              알림톡 이력 전체 삭제
             </Button>
           )}
           {canEdit && (
@@ -307,31 +308,31 @@ const UserList: React.FC = () => {
                   {new Date(user.date_joined).toLocaleDateString('ko-KR')}
                 </TableCell>
                 <TableCell>
-                  <IconButton
+                  <Tooltip title="알림톡 발송 이력 보기"><IconButton
                     color="info"
                     onClick={() => handleViewHistory(user)}
                     size="small"
                     title="알림톡 발송 이력 보기"
                   >
                     <ChatIcon />
-                  </IconButton>
+                  </IconButton></Tooltip>
                 </TableCell>
                 {canEdit && (
                   <TableCell>
-                    <IconButton
+                    <Tooltip title="회원 정보 수정"><IconButton
                       color="primary"
                       onClick={() => handleEdit(user)}
                       size="small"
                     >
                       <EditIcon />
-                    </IconButton>
-                    <IconButton
+                    </IconButton></Tooltip>
+                    <Tooltip title="회원 삭제"><IconButton
                       color="error"
                       onClick={() => handleDelete(user)}
                       size="small"
                     >
                       <DeleteIcon />
-                    </IconButton>
+                    </IconButton></Tooltip>
                   </TableCell>
                 )}
               </TableRow>
@@ -381,9 +382,9 @@ const UserList: React.FC = () => {
                         />
                       </TableCell>
                       <TableCell align="center">
-                        <IconButton size="small" onClick={() => handleViewLogDetail(log)}>
+                        <Tooltip title="보낸 내용 보기"><IconButton size="small" onClick={() => handleViewLogDetail(log)}>
                           <VisibilityIcon fontSize="small" />
-                        </IconButton>
+                        </IconButton></Tooltip>
                       </TableCell>
                     </TableRow>
                   ))}

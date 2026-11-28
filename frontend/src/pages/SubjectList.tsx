@@ -20,6 +20,7 @@ import {
   CircularProgress,
   Snackbar,
   Alert,
+  Tooltip,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -203,12 +204,12 @@ const SubjectList: React.FC = () => {
                 {isAdmin && (
                   <TableCell>
                     <Box sx={{ display: 'flex', gap: 0.5 }}>
-                      <IconButton onClick={() => handleOpen(subject)} color="primary" size="small">
+                      <Tooltip title="과목 이름 수정"><IconButton onClick={() => handleOpen(subject)} color="primary" size="small">
                         <EditIcon />
-                      </IconButton>
-                      <IconButton onClick={() => handleDelete(subject)} color="error" size="small">
+                      </IconButton></Tooltip>
+                      <Tooltip title="과목 삭제"><IconButton onClick={() => handleDelete(subject)} color="error" size="small">
                         <DeleteIcon />
-                      </IconButton>
+                      </IconButton></Tooltip>
                     </Box>
                   </TableCell>
                 )}

@@ -28,6 +28,7 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Tooltip,
 } from '@mui/material';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import { useNavigate } from 'react-router-dom';
@@ -470,9 +471,9 @@ const Profile: React.FC = () => {
                           />
                         </TableCell>
                         <TableCell align="center">
-                          <IconButton size="small" onClick={() => handleViewLog(log)}>
+                          <Tooltip title="보낸 내용 보기"><IconButton size="small" onClick={() => handleViewLog(log)}>
                             <VisibilityIcon fontSize="small" />
-                          </IconButton>
+                          </IconButton></Tooltip>
                         </TableCell>
                       </TableRow>
                     ))}

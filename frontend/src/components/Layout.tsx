@@ -1,5 +1,5 @@
 import React, { Suspense, useState } from 'react';
-import { Outlet, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AppBar,
   Box,
@@ -67,6 +67,13 @@ const Layout: React.FC = () => {
 
   const menuItems = getMenuItems();
 
+  // 지금 보고 있는 메뉴 (주소가 가장 길게 일치하는 것). 상단 제목과 왼쪽 메뉴 강조에 사용
+  const location = useLocation();
+  const activeItem = menuItems
+    .filter((m) => (m.path === '/' ? location.pathname === '/' : location.pathname.startsWith(m.path)))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  const roleLabel = user?.role === 'ADMIN' ? '관리자' : user?.role === 'TEACHER' ? '선생님' : '조교';
+
   const drawer = (
     <div>
       <Toolbar>
@@ -83,7 +90,14 @@ const Layout: React.FC = () => {
               navigate(item.path);
               setMobileOpen(false);
             }}
-            sx={{ cursor: 'pointer' }}
+            sx={{
+              cursor: 'pointer',
+              ...(activeItem === item && {
+                bgcolor: 'action.selected',
+                '& .MuiListItemIcon-root, & .MuiListItemText-primary': { color: 'primary.main', fontWeight: 700 },
+              }),
+              '&:hover': { bgcolor: 'action.hover' },
+            }}
           >
             <ListItemIcon>{item.icon}</ListItemIcon>
             <ListItemText primary={item.text} />
@@ -126,7 +140,10 @@ const Layout: React.FC = () => {
             <MenuIcon />
           </IconButton>
           <Typography variant="h6" noWrap component="div" sx={{ flexGrow: 1 }}>
-            {user?.name}님 환영합니다
+            {activeItem?.text ?? '학생 관리 시스템'}
+          </Typography>
+          <Typography variant="body2" noWrap sx={{ opacity: 0.9 }}>
+            {user?.name} ({roleLabel})
           </Typography>
         </Toolbar>
       </AppBar>

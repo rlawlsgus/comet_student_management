@@ -19,6 +19,7 @@ import {
   Alert,
   CircularProgress,
   Snackbar,
+  Tooltip,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -195,20 +196,20 @@ const ClassList: React.FC = () => {
                 <TableCell>{classItem.student_count}</TableCell>
                 {canEdit && (
                   <TableCell>
-                    <IconButton
+                    <Tooltip title="반 정보 수정"><IconButton
                       color="primary"
                       onClick={() => handleEdit(classItem.id)}
                       size="small"
                     >
                       <EditIcon />
-                    </IconButton>
-                    <IconButton
+                    </IconButton></Tooltip>
+                    <Tooltip title="반 삭제"><IconButton
                       color="error"
                       onClick={() => handleDelete(classItem)}
                       size="small"
                     >
                       <DeleteIcon />
-                    </IconButton>
+                    </IconButton></Tooltip>
                   </TableCell>
                 )}
               </TableRow>

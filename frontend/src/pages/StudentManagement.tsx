@@ -642,22 +642,32 @@ const [useSubjectAverage, setUseSubjectAverage] = useState<boolean>(false);
           )}
         </Box>
         <Box sx={{ display: 'flex', gap: 2 }}>
-          <Button
-            variant="contained"
-            color="primary"
-            startIcon={<SendIcon />}
-            onClick={handleSendButtonClick}
-            disabled={selectedAttendances.length === 0}
+          <Tooltip
+            title={
+              selectedAttendances.length === 0
+                ? '아래 출석 기록에서 보낼 수업을 체크하세요'
+                : '체크한 수업 결과를 학부모님께 알림톡으로 보냅니다 (보내기 전에 미리보기)'
+            }
           >
-            전송하기
-          </Button>
+            <span>
+              <Button
+                variant="contained"
+                color="primary"
+                startIcon={<SendIcon />}
+                onClick={handleSendButtonClick}
+                disabled={selectedAttendances.length === 0}
+              >
+                {selectedAttendances.length > 0 ? `알림톡 보내기 (${selectedAttendances.length}건)` : '알림톡 보내기'}
+              </Button>
+            </span>
+          </Tooltip>
           <Button
             variant="contained"
             color="secondary"
             startIcon={<EventNoteIcon />}
             onClick={() => setOpenSupplementaryDialog(true)}
           >
-            보강 안내 전송
+            보강 안내 알림톡
           </Button>
           <Button variant="outlined" onClick={() => navigate('/students')}>
             목록으로 돌아가기
@@ -736,7 +746,7 @@ ${supplementaryData.content || '(내용 입력)'}
         <DialogActions>
           <Button onClick={() => setOpenSupplementaryDialog(false)}>취소</Button>
           <Button onClick={handleSupplementarySubmit} variant="contained" color="secondary">
-            전송하기
+            보강 안내 보내기
           </Button>
         </DialogActions>
       </Dialog>
@@ -760,14 +770,9 @@ ${supplementaryData.content || '(내용 입력)'}
         </FormControl>
       </Paper>
 
-      <Alert severity="info" sx={{ mb: 3 }}>
-        <Box component="span" sx={{ display: 'block', mb: 0.5 }}>
-          ※ <strong>출석 기록</strong>을 체크해야 상단의 [전송하기] 버튼이 활성화됩니다.
-        </Box>
-        <Box component="span" sx={{ display: 'block' }}>
-          ※ 시험 기록 전송 시 <strong>시험 종류</strong>(복습테스트, 모의고사 등)는 알림톡 내용에 포함되지 않습니다.
-        </Box>
-      </Alert>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        알림톡을 보내려면 아래 출석 기록에서 수업을 체크하고 위의 <strong>알림톡 보내기</strong>를 누르세요.
+      </Typography>
 
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <Box>
@@ -816,7 +821,7 @@ ${supplementaryData.content || '(내용 입력)'}
                     <TableCell>날짜</TableCell>
                     <TableCell>수업 종류</TableCell>
                     <TableCell>내용</TableCell>
-                    <TableCell>지각</TableCell>
+                    <TableCell>출결</TableCell>
                     <TableCell>숙제 이행도</TableCell>
                     <TableCell>숙제 정답률</TableCell>
                   </TableRow>
@@ -833,7 +838,7 @@ ${supplementaryData.content || '(내용 입력)'}
                       <TableCell>{attendance.date}</TableCell>
                       <TableCell>{attendance.class_type_display}</TableCell>
                       <TableCell>{attendance.content}</TableCell>
-                      <TableCell>{attendance.is_late ? '예' : '아니오'}</TableCell>
+                      <TableCell>{attendance.is_late ? '지각' : '출석'}</TableCell>
                       <TableCell>{attendance.homework_completion}%</TableCell>
                       <TableCell>{attendance.homework_accuracy}%</TableCell>
                     </TableRow>
@@ -1032,15 +1037,15 @@ ${supplementaryData.content || '(내용 입력)'}
             sx={{ mb: 2 }}
           />
           <FormControl fullWidth sx={{ mb: 2 }}>
-            <InputLabel id="is-late-label">지각 여부</InputLabel>
+            <InputLabel id="is-late-label">출결</InputLabel>
             <Select
               labelId="is-late-label"
               value={newAttendance.is_late}
-              label="지각 여부"
+              label="출결"
               onChange={(e) => setNewAttendance({ ...newAttendance, is_late: e.target.value })}
             >
-              <MenuItem value="false">아니오</MenuItem>
-              <MenuItem value="true">예</MenuItem>
+              <MenuItem value="false">출석</MenuItem>
+              <MenuItem value="true">지각</MenuItem>
             </Select>
           </FormControl>
           
@@ -1155,7 +1160,7 @@ ${supplementaryData.content || '(내용 입력)'}
                     }
                   }}
                   sx={{ mb: 1 }}
-                  helperText="수식 입력 가능 (예: 80+5, 100-10, -5). 음수 입력 시 만점에서 차감됩니다."
+                  helperText="예: 85 · 80+5 · -5 (만점에서 5점 감점)"
                 />
               )}
             </>
@@ -1190,7 +1195,7 @@ ${supplementaryData.content || '(내용 입력)'}
                     }
                   }}
                   sx={{ mb: 1 }}
-                  helperText="수식 입력 가능 (예: 40+5, 50-10, -5). 음수 입력 시 만점에서 차감됩니다."
+                  helperText="예: 45 · 40+5 · -5 (만점에서 5점 감점)"
                 />
               )}
             </>
@@ -1233,11 +1238,11 @@ ${supplementaryData.content || '(내용 입력)'}
           )}
           
           <FormControl fullWidth>
-            <InputLabel id="attendance-label">출석 기록 선택</InputLabel>
+            <InputLabel id="attendance-label">수업 (날짜 · 반)</InputLabel>
             <Select
               labelId="attendance-label"
               value={newExam.attendance || ''}
-              label="출석 기록 선택"
+              label="수업 (날짜 · 반)"
               onChange={(e) => setNewExam({ ...newExam, attendance: e.target.value as number })}
               MenuProps={{
                 PaperProps: {
