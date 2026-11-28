@@ -17,6 +17,7 @@ import {
   Chip,
   CircularProgress,
   IconButton,
+  Tooltip as MuiTooltip,
 } from '@mui/material';
 import ArrowBackIosNew from '@mui/icons-material/ArrowBackIosNew';
 import ArrowForwardIos from '@mui/icons-material/ArrowForwardIos';
@@ -317,10 +318,10 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
         {filtered_attendance_records.length > 0 ? (
           <TableContainer component={Paper} sx={{ maxHeight: 800 }}>
             <Table stickyHeader>
-              <TableHead><TableRow><TableCell>날짜</TableCell><TableCell>수업 종류</TableCell><TableCell>수업 내용</TableCell><TableCell>지각</TableCell><TableCell>숙제 이행도</TableCell><TableCell>숙제 정답률</TableCell></TableRow></TableHead>
+              <TableHead><TableRow><TableCell>날짜</TableCell><TableCell>수업 종류</TableCell><TableCell>수업 내용</TableCell><TableCell>출결</TableCell><TableCell>숙제 이행도</TableCell><TableCell>숙제 정답률</TableCell></TableRow></TableHead>
               <TableBody>
                 {filtered_attendance_records.map((record, index) => (
-                  <TableRow key={index}><TableCell>{record.date}</TableCell><TableCell>{record.class_type_display || getClassTypeDisplay(record.class_type)}</TableCell><TableCell>{record.content}</TableCell><TableCell>{record.is_late ? '지각' : '정상'}</TableCell><TableCell>{record.homework_completion}%</TableCell><TableCell>{record.homework_accuracy}%</TableCell></TableRow>
+                  <TableRow key={index}><TableCell>{record.date}</TableCell><TableCell>{record.class_type_display || getClassTypeDisplay(record.class_type)}</TableCell><TableCell>{record.content}</TableCell><TableCell>{record.is_late ? '지각' : '출석'}</TableCell><TableCell>{record.homework_completion}%</TableCell><TableCell>{record.homework_accuracy}%</TableCell></TableRow>
                 ))}
               </TableBody>
             </Table>
@@ -393,15 +394,15 @@ const StudentDetail: React.FC<StudentDetailProps> = ({ student, selectedClassId 
               <CardContent>
                 <Typography variant="h6" gutterBottom color="primary">성적 추이</Typography>
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
-                  <IconButton onClick={() => setCurrentChartIndex(prev => prev - 1)} disabled={currentChartIndex === 0}>
+                  <MuiTooltip title="이전 시험 종류"><span><IconButton onClick={() => setCurrentChartIndex(prev => prev - 1)} disabled={currentChartIndex === 0}>
                     <ArrowBackIosNew />
-                  </IconButton>
+                  </IconButton></span></MuiTooltip>
                   <Typography variant="subtitle1" sx={{ flexGrow: 1, textAlign: 'center' }}>
                     {currentChart.categoryName}
                   </Typography>
-                  <IconButton onClick={() => setCurrentChartIndex(prev => prev + 1)} disabled={currentChartIndex >= scoreChartData.length - 1}>
+                  <MuiTooltip title="다음 시험 종류"><span><IconButton onClick={() => setCurrentChartIndex(prev => prev + 1)} disabled={currentChartIndex >= scoreChartData.length - 1}>
                     <ArrowForwardIos />
-                  </IconButton>
+                  </IconButton></span></MuiTooltip>
                 </Box>
                 <Box sx={{ height: 300, mt: 2 }}>
                   <ResponsiveContainer width="100%" height="100%">

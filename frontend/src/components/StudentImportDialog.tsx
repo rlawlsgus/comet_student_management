@@ -128,8 +128,20 @@ const StudentImportDialog: React.FC<Props> = ({ open, onClose, onImported }) => 
       <DialogTitle>엑셀로 학생 일괄 등록</DialogTitle>
       <DialogContent>
         <Alert severity="info" sx={{ mb: 2 }}>
-          ① 양식을 내려받아 이름·학교·학부모 연락처·수강반(목록에서 선택)을 채운 뒤 ② 업로드하면 미리보기가 나옵니다.
-          ③ 확인 후 등록을 누르세요. 이미 등록된 학생(이름+학부모 연락처가 같음)은 새로 만들지 않고 반만 추가합니다.
+          <Box component="ol" sx={{ m: 0, pl: 2.5, '& li': { typography: 'body2' }, '& li + li': { mt: 0.25 } }}>
+            <li>
+              <b>양식 내려받기</b> → 이름·학교·학부모 연락처·수강반(목록에서 선택)을 채워요
+            </li>
+            <li>
+              <b>채운 파일 업로드</b> → 미리보기가 나와요
+            </li>
+            <li>
+              확인하고 <b>등록</b>을 누르세요
+            </li>
+          </Box>
+          <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>
+            이미 있는 학생(이름과 학부모 연락처가 같음)은 새로 만들지 않고 반만 추가해요.
+          </Typography>
         </Alert>
 
         <Box sx={{ display: 'flex', gap: 1, mb: 2, flexWrap: 'wrap' }}>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Box, Typography, IconButton } from '@mui/material';
+import { Box, Typography, IconButton, Tooltip as MuiTooltip } from '@mui/material';
 import ChevronLeft from '@mui/icons-material/ChevronLeft';
 import ChevronRight from '@mui/icons-material/ChevronRight';
 import {
@@ -62,23 +62,23 @@ const AttendanceStats: React.FC<AttendanceStatsProps> = ({
         justifyContent: 'space-between',
         mb: 2 
       }}>
-        <IconButton 
+        <MuiTooltip title="이전 달"><IconButton 
           onClick={() => changeMonth('prev')}
           size="small"
         >
           <ChevronLeft />
-        </IconButton>
+        </IconButton></MuiTooltip>
         
         <Typography variant="h6" align="center" sx={{ flex: 1 }}>
           {monthDisplay} 출석 통계
         </Typography>
         
-        <IconButton 
+        <MuiTooltip title="다음 달"><IconButton 
           onClick={() => changeMonth('next')}
           size="small"
         >
           <ChevronRight />
-        </IconButton>
+        </IconButton></MuiTooltip>
       </Box>
 
       {/* 차트 */}

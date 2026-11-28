@@ -9,12 +9,9 @@ import {
   DialogContent,
   DialogTitle,
   FormControl,
-  FormControlLabel,
   IconButton,
   InputLabel,
   MenuItem,
-  Radio,
-  RadioGroup,
   Select,
   Table,
   TableBody,
@@ -23,7 +20,10 @@ import {
   TableHead,
   TableRow,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
+  Tooltip,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -323,8 +323,14 @@ const BulkRecordDialog: React.FC<Props> = ({ open, onClose, students, classes, d
       <DialogTitle>출석·시험 일괄 입력 ({students.length}명)</DialogTitle>
       <DialogContent>
         <Alert severity="info" sx={{ mb: 2 }}>
-          지금 목록에 보이는 학생들에게 한 번에 입력합니다. 결석으로 둔 학생은 기록을 만들지 않고, 시험을 보지 않은
-          학생은 그 시험을 "미응시"로 두면 됩니다. "미리 확인"으로 결과를 먼저 본 뒤 저장하세요.
+          <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
+            지금 목록의 학생 {students.length}명에게 한 번에 입력해요.
+          </Typography>
+          <Box component="ul" sx={{ m: 0, pl: 2.5, '& li': { typography: 'body2' } }}>
+            <li>결석한 학생 → 기록을 만들지 않아요</li>
+            <li>시험을 안 본 학생 → 그 시험을 "미응시"로</li>
+            <li>"미리 확인"으로 결과를 본 뒤 저장하세요</li>
+          </Box>
         </Alert>
 
         <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mb: 2 }}>
@@ -383,23 +389,32 @@ const BulkRecordDialog: React.FC<Props> = ({ open, onClose, students, classes, d
           />
         </Box>
 
-        <Box sx={{ mb: 2 }}>
-          <Typography variant="subtitle2">같은 날·같은 반 출석 기록이 이미 있는 학생</Typography>
-          <RadioGroup
-            row
+        <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+          <Typography variant="subtitle2">이미 기록이 있으면</Typography>
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            color="primary"
             value={onConflict}
-            onChange={(e) => {
-              setOnConflict(e.target.value as 'skip' | 'overwrite');
+            onChange={(_, v: 'skip' | 'overwrite' | null) => {
+              if (!v) return; // 둘 중 하나는 항상 선택
+              setOnConflict(v);
               invalidate();
             }}
+            aria-label="같은 날·같은 반 출석 기록이 이미 있는 학생 처리"
           >
-            <FormControlLabel value="skip" control={<Radio size="small" />} label="건너뛰기 (기존 기록 유지)" />
-            <FormControlLabel
-              value="overwrite"
-              control={<Radio size="small" />}
-              label="덮어쓰기 (출석·같은 이름 시험을 새 값으로, 미응시 시험은 기존 유지)"
-            />
-          </RadioGroup>
+            <ToggleButton value="skip" sx={{ px: 2 }}>
+              건너뛰기
+            </ToggleButton>
+            <ToggleButton value="overwrite" sx={{ px: 2 }}>
+              덮어쓰기
+            </ToggleButton>
+          </ToggleButtonGroup>
+          <Typography variant="caption" color="text.secondary">
+            {onConflict === 'skip'
+              ? '같은 날·같은 반 출석이 있는 학생은 그대로 둬요.'
+              : '출석과 같은 이름의 시험을 새 값으로 바꿔요. 미응시로 둔 시험은 기존 기록을 유지해요.'}
+          </Typography>
         </Box>
 
         <Box sx={{ mb: 2 }}>
@@ -441,9 +456,9 @@ const BulkRecordDialog: React.FC<Props> = ({ open, onClose, students, classes, d
                   sx={{ width: 100 }}
                 />
               )}
-              <IconButton size="small" onClick={() => removeExam(e.key)}>
+              <Tooltip title="이 시험 빼기"><IconButton size="small" onClick={() => removeExam(e.key)}>
                 <DeleteIcon fontSize="small" />
-              </IconButton>
+              </IconButton></Tooltip>
             </Box>
           ))}
         </Box>
